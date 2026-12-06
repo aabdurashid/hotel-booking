@@ -1,4 +1,62 @@
 # PO3 design notes
 
-## Why design before code ?
+## 1. Why design before code 
+
 Low-level design dasturda qanday classlar kerakligini, har bir class qanday ma'lumotlarni saqlashini, qanday metodlarga ega bo‘lishini va classlar bir-biri bilan qanday aloqa qilishini belgilaydi. Bu dasturchilarga kod yozishdan oldin dasturni rejalashtirish, bir xil kodni takrorlamaslik va dasturni tushunarli hamda boshqarish oson bo‘lishiga yordam beradi.
+
+
+## 2. Use Case Diagram
+
+Use Case Diagram dasturdan kimlar foydalanishini va ular qanday vazifalarni bajarishini ko‘rsatadi.
+Bizning Hotel Booking System loyihamizda ikkita actor mavjud:
+- Guest — mehmon.
+- Receptionist — mehmonxona qabulxonasi xodimi.
+
+Ular quyidagi to‘rtta vazifani bajarishlari mumkin:
+1. Search free rooms — bo‘sh xonalarni qidirish.
+2. Book a room — xonani band qilish.
+3. View a booking — bron ma’lumotlarini ko‘rish.
+4. Cancel a booking — bronni bekor qilish.
+
+Diagrammada Hotel booking app katta to‘rtburchak bilan ko‘rsatiladi. Actorlar ushbu to‘rtburchak tashqarisida, foydalanish holatlari esa uning ichida joylashadi.
+Har bir actor to‘rtta vazifa bilan oddiy chiziqlar orqali bog‘lanadi. Jami 8 ta bog‘lanish mavjud.
+
+### Bron qilish jarayoniga misol
+1. Mehmon 12–14 noyabr sanalarini kiritadi.
+2. Dastur bo‘sh xonalarni ko‘rsatadi.
+3. Mehmon R7 xonasini tanlaydi.
+4. Dastur xonaning band emasligini tekshiradi.
+5. Bron muvaffaqiyatli bo‘lsa, R101 ID raqami yaratiladi.
+6. Mehmon bron muvaffaqiyatli yaratilganini ko‘radi.
+
+### Telefon orqali bron qilish
+Agar Nora mehmonxonaga telefon qilib xona band qilmoqchi bo‘lsa, dasturdan foydalanayotgan actor Receptionist hisoblanadi. Nora esa bron ma’lumotlarida Guest sifatida saqlanadi.
+
+
+## 3. Where the methods live  (class diagram)
+
+- `Cancel()` metodi `Reservation` classida joylashadi, chunki bronning holatini o‘zgartirish aynan shu classning vazifasidir.
+- `HasOverlap(room, stay)` metodi `ReservationStore` classida joylashadi, chunki u barcha bronlarni tekshirib, sanalar ustma-ust kelishini aniqlashi kerak.
+- `Overlaps(other)` metodi `DateRange` classida joylashadi, chunki u ikkita sana oralig‘ini taqqoslaydi.
+- `Reserve(guest, room, stay)` metodi `BookingService` classida joylashadi, chunki bron qilish jarayonidagi tekshirish, saqlash va tasdiqlash ishlarini ketma-ket boshqaradi.
+
+
+## Activity traces (activity diagram)
+
+### 1. Omar — R7, 13–15 noyabr
+Maya R7 xonasini 12–14 noyabrga band qilgan. Omar R7 xonasini 13–15 noyabrga band qilmoqchi.
+- Birinchi qaror: CheckOut CheckIn sanasidan keyinmi? Yes (15 > 13).
+- Ikkinchi qaror: Tasdiqlangan bron bilan umumiy tun bormi? Yes (13-noyabr kechasi umumiy).
+- Natija: Unavailable. Bron saqlanmaydi.
+
+### 2. Nora — R7, 14–16 noyabr
+Maya R7 xonasini 12–14 noyabrga band qilgan. Nora R7 xonasini 14–16 noyabrga band qilmoqchi.
+- Birinchi qaror: CheckOut CheckIn sanasidan keyinmi? Yes (16 > 14).
+- Ikkinchi qaror: Tasdiqlangan bron bilan umumiy tun bormi? No (umumiy tun yo‘q, chunki Maya 14-noyabrda chiqadi).
+- Natija: Accepted. Bron saqlanadi va Confirmed holatiga o‘tadi.
+
+### 3. Omar — R8, 15–15 noyabr
+Omar R8 xonasini 15–15 noyabr sanalariga band qilmoqchi.
+- Birinchi qaror: CheckOut CheckIn sanasidan keyinmi? No (15 = 15).
+- Ikkinchi qaror: Tekshirilmaydi, chunki birinchi shart bajarilmadi.
+- Natija: InvalidDates. Bron saqlanmaydi.
