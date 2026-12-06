@@ -68,3 +68,16 @@ Nora R7 xonasini 14–16 noyabr sanalariga band qilmoqchi.
 Maya R7 xonasini 12–14 noyabr sanalariga band qilgan. Maya 14-noyabr kuni chiqadi, Nora esa aynan shu kuni keladi.
 Check-out sanasi hisobga kiritilmagani sababli bu ikki bron bir-biriga to‘qnash kelmaydi.
 Kutilayotgan natija: Accepted R102.
+
+
+## The race
+
+### Prediction
+
+Maya va Omar R7 xonasini 12–14 noyabr kunlariga deyarli bir vaqtda band qilishga harakat qiladi.
+Mening taxminimcha, R7 xonasida **2 ta Confirmed reservation** paydo bo‘ladi. Chunki ikkala so‘rov ham bronlarni saqlashdan oldin xonaning bo‘shligini tekshiradi.
+
+### What happened?
+
+Maya va Omar so‘rovlari ikkalasi ham xonani bo‘sh deb topdi va natijada R7 uchun ikkita Confirmed bron yaratildi.
+Muammo `Reserve` metodidagi `hasOverlap()` tekshiruvi bilan `save()` chaqiruvi orasida yuzaga keladi, chunki shu vaqt oralig‘ida boshqa so‘rov ham bajarilishi mumkin.
