@@ -93,3 +93,10 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 1. Tests: Step 2 da yoziladigan 6 ta test refactoringdan keyin ham muvaffaqiyatli o'tishi kerak.
 2. Demo output: P03 dasturidagi 9 ta natija o‘zgarmasligi kerak.
 3. Race demo: Race Condition saqlanib qoladi va `Double booking!` xabari chiqishda davom etadi. Uni tuzatish P09 bosqichida amalga oshiriladi.
+
+
+## What our code breaks
+
+- BookingService aynan `ReservationStore` class'ini talab qiladi (D — Dependency Inversion). P07 da PostgreSQL bazasiga o'tmoqchi bo'lsak, `BookingService` kodini ham o'zgartirishimizga to'g'ri keladi.
+- BookingService aynan `EmailSender` class'iga bog'langan (D va O — Dependency Inversion va Open/Closed). Kelajakda SMS xabarnoma qo'shmoqchi bo'lsak, yangi sender bilan ishlashi uchun `BookingService` kodini o'zgartirishimiz kerak bo'ladi.
+
