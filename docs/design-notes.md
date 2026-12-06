@@ -81,3 +81,7 @@ Mening taxminimcha, R7 xonasida **2 ta Confirmed reservation** paydo bo‘ladi. 
 
 Maya va Omar so‘rovlari ikkalasi ham xonani bo‘sh deb topdi va natijada R7 uchun ikkita Confirmed bron yaratildi.
 Muammo `Reserve` metodidagi `hasOverlap()` tekshiruvi bilan `save()` chaqiruvi orasida yuzaga keladi, chunki shu vaqt oralig‘ida boshqa so‘rov ham bajarilishi mumkin.
+
+
+
+# P04 design notes
