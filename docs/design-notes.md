@@ -60,3 +60,11 @@ Omar R8 xonasini 15–15 noyabr sanalariga band qilmoqchi.
 - Birinchi qaror: CheckOut CheckIn sanasidan keyinmi? No (15 = 15).
 - Ikkinchi qaror: Tekshirilmaydi, chunki birinchi shart bajarilmadi.
 - Natija: InvalidDates. Bron saqlanmaydi.
+
+
+## Prediction
+
+Nora R7 xonasini 14–16 noyabr sanalariga band qilmoqchi.
+Maya R7 xonasini 12–14 noyabr sanalariga band qilgan. Maya 14-noyabr kuni chiqadi, Nora esa aynan shu kuni keladi.
+Check-out sanasi hisobga kiritilmagani sababli bu ikki bron bir-biriga to‘qnash kelmaydi.
+Kutilayotgan natija: Accepted R102.
