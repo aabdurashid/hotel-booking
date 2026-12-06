@@ -1,6 +1,6 @@
-
-// P03 - Hotel booking, first version
 // Run: node hotel-booking.js
+
+import { pathToFileURL } from 'node:url';
 
 class DateRange {
     constructor(checkIn, checkOut) {
@@ -265,8 +265,25 @@ async function runRace() {
     );
 }
 
-if (process.argv.includes('--race')) {
-    runRace();
-} else {
-    runDemo();
+if (
+    process.argv[1] &&
+    import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+    if (process.argv.includes('--race')) {
+        runRace();
+    } else {
+        runDemo();
+    }
 }
+
+
+export {
+    BookingService,
+    DateRange,
+    EmailSender,
+    Guest,
+    Reservation,
+    ReservationStatus,
+    ReservationStore,
+    Room
+};
