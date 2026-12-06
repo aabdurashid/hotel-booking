@@ -85,3 +85,11 @@ Muammo `Reserve` metodidagi `hasOverlap()` tekshiruvi bilan `save()` chaqiruvi o
 
 
 # P04 design notes
+
+## Refactoring
+Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzilishini yaxshilashdir. Ya'ni kodni tartibliroq va tushunarliroq qilamiz, lekin foydalanuvchi oladigan natija o‘zgarmasligi kerak.
+
+### Must stay the same:
+1. Tests: Step 2 da yoziladigan 6 ta test refactoringdan keyin ham muvaffaqiyatli o'tishi kerak.
+2. Demo output: P03 dasturidagi 9 ta natija o‘zgarmasligi kerak.
+3. Race demo: Race Condition saqlanib qoladi va `Double booking!` xabari chiqishda davom etadi. Uni tuzatish P09 bosqichida amalga oshiriladi.
