@@ -1,15 +1,13 @@
 // P04: P03 dasturining hozirgi ishlashini tekshiruvchi testlar.
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-    BookingService,
-    DateRange,
-    EmailSender,
-    Guest,
-    ReservationStore,
-    Room
-} from '../hotel_booking.js';
+import { BookingService } from '../src/booking.js';
+import { DateRange, Guest, Room } from '../src/domain.js';
+import { EmailNotificationSender } from '../src/notifications.js';
+import { InMemoryReservationStore } from '../src/stores.js';
+
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -24,9 +22,10 @@ const nov = (checkIn, checkOut) =>
         new Date(Date.UTC(2026, 10, checkOut))
     );
 
+    
 function newService() {
-    const store = new ReservationStore();
-    const email = new EmailSender();
+    const store = new InMemoryReservationStore();
+    const email = new EmailNotificationSender();
 
     return {
         service: new BookingService([r7, r8], store, email),
@@ -34,6 +33,7 @@ function newService() {
         email
     };
 }
+
 
 test('Maya gets R7 when it is free', async () => {
     const { service } = newService();
