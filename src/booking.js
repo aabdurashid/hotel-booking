@@ -1,13 +1,15 @@
 
 import { Reservation } from './domain.js';
 
-// Race condition tajribasi uchun kutish.
-const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+// Boshqa so'rovlar ishlashi uchun qisqa kutish.
+const wait = milliseconds =>
+    new Promise(resolve => setTimeout(resolve, milliseconds));
 
 export class BookingResult {
-    constructor(outcome, reservationId = null) {
+    constructor(outcome, reservationId = null, notificationFailed = false) {
         this.outcome = outcome;
         this.reservationId = reservationId;
+        this.notificationFailed = notificationFailed;
     }
 
     toString() {
@@ -17,8 +19,6 @@ export class BookingResult {
     }
 }
 
-// BookingService konkret class'larga emas,
-// storage va notification shartnomalariga tayanadi.
 export class BookingService {
     constructor(rooms, store, notifications, slowStepMs = 0) {
         this.rooms = rooms;
@@ -28,7 +28,9 @@ export class BookingService {
     }
 
     findFreeRooms(stay) {
-        return this.rooms.filter(room => !this.store.hasOverlap(room, stay));
+        return this.rooms.filter(
+            room => !this.store.hasOverlap(room, stay)
+        );
     }
 
     async reserve(guest, room, stay) {
@@ -49,8 +51,16 @@ export class BookingService {
             stay
         );
 
+        // Avval bron saqlanadi.
         this.store.save(reservation);
-        this.notifications.sendConfirmation(reservation);
+
+        // Keyin xabarnoma yuboriladi.
+        try {
+            this.notifications.sendConfirmation(reservation);
+        } catch {
+            // Xabarnoma xatosi bronni bekor qilmaydi.
+            return new BookingResult('Accepted', reservation.id, true);
+        }
 
         return new BookingResult('Accepted', reservation.id);
     }

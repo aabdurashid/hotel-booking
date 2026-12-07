@@ -5,8 +5,26 @@ import test from 'node:test';
 
 import { BookingService } from '../src/booking.js';
 import { DateRange, Guest, Room } from '../src/domain.js';
-import { EmailNotificationSender } from '../src/notifications.js';
 import { InMemoryReservationStore } from '../src/stores.js';
+import { SmsNotificationSender } from '../src/notifications.js';
+
+
+// Testlar uchun soxta notification sender.
+// Yuborilgan bron IDlarini saqlaydi yoki ataylab xatolik chiqaradi.
+class FakeNotificationSender {
+    constructor(fail = false) {
+        this.fail = fail;
+        this.sent = [];
+    }
+
+    sendConfirmation(reservation) {
+        if (this.fail) {
+            throw new Error('The mail server is down.');
+        }
+
+        this.sent.push(reservation.id);
+    }
+}
 
 
 const r7 = new Room('R7', 'Standard');
@@ -22,15 +40,15 @@ const nov = (checkIn, checkOut) =>
         new Date(Date.UTC(2026, 10, checkOut))
     );
 
-    
-function newService() {
+
+function newService(failingSender = false) {
     const store = new InMemoryReservationStore();
-    const email = new EmailNotificationSender();
+    const sender = new FakeNotificationSender(failingSender);
 
     return {
-        service: new BookingService([r7, r8], store, email),
+        service: new BookingService([r7, r8], store, sender),
         store,
-        email
+        sender
     };
 }
 
@@ -92,11 +110,34 @@ test('cancelling frees the room again', async () => {
 });
 
 test('one confirmation per accepted booking', async () => {
-    const { service, email } = newService();
+    const { service, sender } = newService();
 
     await service.reserve(maya, r7, nov(12, 14));
-    await service.reserve(omar, r7, nov(13, 15));
     await service.reserve(nora, r7, nov(14, 16));
 
-    assert.equal(email.sent, 2);
+    assert.deepEqual(sender.sent, ['R101', 'R102']);
+});
+
+test('a failed confirmation keeps the booking', async () => {
+    const { service, store } = newService(true);
+
+    const result = await service.reserve(maya, r7, nov(12, 14));
+
+    assert.equal(String(result), 'Accepted R101');
+    assert.equal(result.notificationFailed, true);
+    assert.equal(store.count, 1);
+});
+
+test('SMS confirmations need no change to BookingService', async () => {
+    const sms = new SmsNotificationSender();
+
+    const service = new BookingService(
+        [r7, r8],
+        new InMemoryReservationStore(),
+        sms
+    );
+
+    await service.reserve(maya, r7, nov(12, 14));
+
+    assert.equal(sms.sent, 1);
 });

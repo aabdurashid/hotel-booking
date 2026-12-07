@@ -46,3 +46,7 @@ Proof: Free rooms 12-14 Nov: R7, R8
 
 ### R5 uchun isbot
 Proof: Maya books R7 12-14 Nov: Accepted R101
+
+
+## R6 · Xabarnoma yuborilmaganda
+Agar bron tasdiqlanganligi haqidagi xabarnomani yuborib bo‘lmasa, bron saqlangan holatda qolishi va `Accepted` natijasi qaytarilishi kerak. Xabarnoma yuborishdagi xatolik ham qayd etilishi kerak.

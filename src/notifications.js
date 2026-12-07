@@ -10,3 +10,12 @@ export class EmailNotificationSender {
         this.sent += 1;
     }
 }
+
+export class SmsNotificationSender {
+    sent = 0;
+
+    sendConfirmation(reservation) {
+        this.sent += 1;
+    }
+}
+
