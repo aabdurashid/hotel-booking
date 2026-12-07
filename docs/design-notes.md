@@ -138,6 +138,7 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 - All 8 tests pass.
 - Demo and race commands run successfully.
 
+
 ## Arxitektura qoidalari
 
 1. Reservations boshqa modullarning faqat public contractlaridan foydalanadi. Ularning internal kodlarini import qilmaydi.
@@ -147,6 +148,12 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 - Uchta avtomatik arxitektura testi qo‘shildi.
 - Barcha 11 ta test muvaffaqiyatli o‘tdi.
 
-## Ataylab buzilgan arxitektura qoidasi
 
+## Ataylab buzilgan arxitektura qoidasi
 1-qoida buzildi: Reservations modulidan Notifications modulining internal kodiga murojaat qilindi. Test xabarida `booking.js` fayli va `EmailNotificationSender` importi ko‘rsatildi. Import o‘chirildi va barcha 11 ta test yana muvaffaqiyatli o'tdi.
+
+## After
+
+- Tests: 8 original tests and 3 architecture tests pass (11 total).
+- Demo: All nine output lines match the original output.
+- Race: Double booking is still reproduced; both requests are accepted.
