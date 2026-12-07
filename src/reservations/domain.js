@@ -22,18 +22,6 @@ export class Guest {
     }
 }
 
-export class Room {
-    constructor(number, type) {
-        this.number = number;
-        this.type = type;
-    }
-
-    equals(other) {
-        return this.number === other.number &&
-            this.type === other.type;
-    }
-}
-
 export const ReservationStatus = Object.freeze({
     Confirmed: 'Confirmed',
     Cancelled: 'Cancelled'

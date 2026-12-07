@@ -1,8 +1,9 @@
+import { BookingService } from './src/reservations/index.js';
+import { DateRange, Guest } from './src/reservations/index.js';
+import { Room } from './src/rooms/index.js';
 
-import { BookingService } from './src/booking.js';
-import { DateRange, Guest, Room } from './src/domain.js';
-import { EmailNotificationSender } from './src/notifications.js';
-import { InMemoryReservationStore } from './src/stores.js';
+import { EmailNotificationSender } from './src/notifications/internal/email.js';
+import { InMemoryReservationStore } from './src/reservations/internal/store.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');

@@ -1,4 +1,4 @@
-
+import { Confirmation } from '../notifications/index.js';
 import { Reservation } from './domain.js';
 
 // Boshqa so'rovlar ishlashi uchun qisqa kutish.
@@ -56,7 +56,15 @@ export class BookingService {
 
         // Keyin xabarnoma yuboriladi.
         try {
-            this.notifications.sendConfirmation(reservation);
+            this.notifications.sendConfirmation(
+                new Confirmation(
+                    reservation.id,
+                    guest.email,
+                    room.number,
+                    stay.checkIn,
+                    stay.checkOut
+                )
+            );
         } catch {
             // Xabarnoma xatosi bronni bekor qilmaydi.
             return new BookingResult('Accepted', reservation.id, true);

@@ -106,3 +106,34 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 - **Tests:** All 6 tests passed (6 passed, 0 failed).
 - **Demo:** The output is exactly the same as in P03.
 - **Race:** The race condition still causes double-booking, as expected. Both bookings are accepted and `Double booking!` is displayed.
+
+
+
+# P06 design notes
+
+## Before
+- Tests: 8 passing.
+- Demo: All nine output lines match the expected output.
+- Race: Double booking reproduced; both requests were accepted.
+
+
+## Modules
+
+| Module | Public contract | Internal code |
+|---|---|---|
+| Rooms | Room, room catalog promise | InMemoryRoomCatalog |
+| Reservations | BookingService, BookingResult, Reservation, DateRange, Guest, ReservationStatus, store promise | InMemoryReservationStore |
+| Payments | PaymentStatus, payment service promise | SimulatedPaymentService |
+| Notifications | Confirmation, notification sender promise | EmailNotificationSender, SmsNotificationSender |
+
+
+## Step 4 — Module migration
+
+- Moved Rooms into `src/rooms/`.
+- Moved Notifications into `src/notifications/`.
+- Moved Reservations into `src/reservations/`.
+- Added Payments module in `src/payments/`.
+- Updated imports in `main.js` and tests.
+- Removed old files after migration.
+- All 8 tests pass.
+- Demo and race commands run successfully.

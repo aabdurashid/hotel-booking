@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { BookingService } from '../src/booking.js';
-import { DateRange, Guest, Room } from '../src/domain.js';
-import { InMemoryReservationStore } from '../src/stores.js';
-import { SmsNotificationSender } from '../src/notifications.js';
-
+import { SmsNotificationSender } from '../src/notifications/internal/sms.js';
+import { Room } from '../src/rooms/index.js';
+import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
+import { BookingService } from '../src/reservations/index.js';
+import { DateRange, Guest } from '../src/reservations/index.js';
 
 // Testlar uchun soxta notification sender.
 // Yuborilgan bron IDlarini saqlaydi yoki ataylab xatolik chiqaradi.
@@ -17,12 +17,12 @@ class FakeNotificationSender {
         this.sent = [];
     }
 
-    sendConfirmation(reservation) {
+    sendConfirmation(confirmation) {
         if (this.fail) {
             throw new Error('The mail server is down.');
         }
 
-        this.sent.push(reservation.id);
+        this.sent.push(confirmation.reservationId);
     }
 }
 
