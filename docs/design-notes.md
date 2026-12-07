@@ -137,3 +137,12 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 - Removed old files after migration.
 - All 8 tests pass.
 - Demo and race commands run successfully.
+
+## Arxitektura qoidalari
+
+1. Reservations boshqa modullarning faqat public contractlaridan foydalanadi. Ularning internal kodlarini import qilmaydi.
+2. Rooms boshqa hech qanday modulga bog‘liq bo‘lmaydi.
+3. Payments va Notifications modullari Reservations moduliga bog‘liq bo‘lmaydi.
+
+- Uchta avtomatik arxitektura testi qo‘shildi.
+- Barcha 11 ta test muvaffaqiyatli o‘tdi.
