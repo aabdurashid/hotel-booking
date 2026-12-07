@@ -100,3 +100,9 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 - BookingService aynan `ReservationStore` class'ini talab qiladi (D — Dependency Inversion). P07 da PostgreSQL bazasiga o'tmoqchi bo'lsak, `BookingService` kodini ham o'zgartirishimizga to'g'ri keladi.
 - BookingService aynan `EmailSender` class'iga bog'langan (D va O — Dependency Inversion va Open/Closed). Kelajakda SMS xabarnoma qo'shmoqchi bo'lsak, yangi sender bilan ishlashi uchun `BookingService` kodini o'zgartirishimiz kerak bo'ladi.
 
+
+## Proof
+
+- **Tests:** All 6 tests passed (6 passed, 0 failed).
+- **Demo:** The output is exactly the same as in P03.
+- **Race:** The race condition still causes double-booking, as expected. Both bookings are accepted and `Double booking!` is displayed.
