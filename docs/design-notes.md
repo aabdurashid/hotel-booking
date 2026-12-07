@@ -146,3 +146,7 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 
 - Uchta avtomatik arxitektura testi qo‘shildi.
 - Barcha 11 ta test muvaffaqiyatli o‘tdi.
+
+## Ataylab buzilgan arxitektura qoidasi
+
+1-qoida buzildi: Reservations modulidan Notifications modulining internal kodiga murojaat qilindi. Test xabarida `booking.js` fayli va `EmailNotificationSender` importi ko‘rsatildi. Import o‘chirildi va barcha 11 ta test yana muvaffaqiyatli o'tdi.
