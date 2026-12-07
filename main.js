@@ -1,9 +1,8 @@
-import { BookingService } from './src/reservations/index.js';
-import { DateRange, Guest } from './src/reservations/index.js';
-import { Room } from './src/rooms/index.js';
-
 import { EmailNotificationSender } from './src/notifications/internal/email.js';
+import { BookingService, DateRange, Guest } from './src/reservations/index.js';
 import { InMemoryReservationStore } from './src/reservations/internal/store.js';
+import { Room } from './src/rooms/index.js';
+import { InMemoryRoomCatalog } from './src/rooms/internal/catalog.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -11,6 +10,8 @@ const r8 = new Room('R8', 'Deluxe');
 const maya = new Guest('Maya', 'maya@example.com');
 const omar = new Guest('Omar', 'omar@example.com');
 const nora = new Guest('Nora', 'nora@example.com');
+
+const catalog = new InMemoryRoomCatalog([r7, r8]);
 
 const nov = (checkIn, checkOut) =>
     new DateRange(
@@ -28,7 +29,7 @@ const boolText = value => value ? 'True' : 'False';
 async function runDemo() {
     const store = new InMemoryReservationStore();
     const email = new EmailNotificationSender();
-    const service = new BookingService([r7, r8], store, email);
+    const service = new BookingService(catalog.all(), store, email);
 
     console.log(`Free rooms 12-14 Nov: ${names(service.findFreeRooms(nov(12, 14)))}`);
     console.log(`Maya books R7 12-14 Nov: ${await service.reserve(maya, r7, nov(12, 14))}`);
@@ -45,7 +46,7 @@ async function runRace() {
     const store = new InMemoryReservationStore();
 
     const service = new BookingService(
-        [r7, r8],
+        catalog.all(),
         store,
         new EmailNotificationSender(),
         500
