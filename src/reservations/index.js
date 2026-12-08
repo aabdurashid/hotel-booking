@@ -4,6 +4,8 @@ export {
     OverlapRejected
 } from './booking.js';
 
+export { KeyClaim } from './idempotency.js';
+
 export {
     Reservation,
     DateRange,

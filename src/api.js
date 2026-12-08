@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import express from 'express';
 import { DateRange, Guest } from './reservations/index.js';
@@ -68,9 +69,19 @@ function parseDate(text) {
         : null;
 }
 
-function toHttp(response, result) {
+// P11: the hash of what a booking asks for, stored next to its Idempotency-Key.
+const requestHash = (...parts) =>
+    crypto.createHash('md5').update(parts.join('|')).digest('hex');
+
+// An answer is decided inside the unit of work, so it can commit on 2xx and roll back otherwise.
+const jsonAnswer = (status, body) => ({ status, body, problem: false });
+
+const problemAnswer = (status, title, detail) =>
+    ({ status, body: { title, status, detail }, problem: true });
+
+function toAnswer(result) {
     if (result.outcome === 'Accepted') {
-        return response.status(201).json({
+        return jsonAnswer(201, {
             id: result.reservationId,
             status: 'Confirmed',
             notificationFailed: result.notificationFailed
@@ -78,12 +89,17 @@ function toHttp(response, result) {
     }
 
     if (result.outcome === 'Unavailable') {
-        return problem(response, 409, 'Unavailable',
+        return problemAnswer(409, 'Unavailable',
             'The room is booked for at least one night of this stay.');
     }
 
-    return problem(response, 400, 'InvalidDates',
-        'checkOut must be after checkIn.');
+    return problemAnswer(400, 'InvalidDates', 'checkOut must be after checkIn.');
+}
+
+function sendAnswer(response, answer) {
+    return answer.problem
+        ? problem(response, answer.status, answer.body.title, answer.body.detail)
+        : response.status(answer.status).json(answer.body);
 }
 
 // notificationCounts is optional: when the app is wired with a queue it answers the queue's four counters.
@@ -211,19 +227,44 @@ export function createApi(rooms, unitOfWork, stats, cache, notificationCounts = 
                 `There is no room ${body.room}.`);
         }
 
-        const result = await unitOfWork(service =>
-            service.reserve(
-                new Guest(body.guestName, body.guestEmail),
-                room,
-                new DateRange(start, end)
-            )
-        );
+        const guest = new Guest(body.guestName, body.guestEmail);
+        const stay = new DateRange(start, end);
 
-        if (result.outcome === 'Accepted') {
-            await cache.invalidate();
+        // P11: no Idempotency-Key header means exactly the P10 behaviour. Only a request that
+        // carries one takes the new path.
+        const key = request.get('Idempotency-Key');
+        const hash = requestHash(body.guestName, body.guestEmail, body.room, body.checkIn, body.checkOut);
+
+        const answer = await unitOfWork(async (service, keys) => {
+            if (key === undefined) return toAnswer(await service.reserve(guest, room, stay));
+
+            // 1. Claim the key. The database decides who was first.
+            const claim = await keys.claim(key, hash);
+
+            if (!claim.claimed) {
+                // 2. Seen before: this is a retry. Do not book; answer with the reservation the
+                // first attempt made. The work is not repeated, the answer is.
+                return jsonAnswer(201, {
+                    id: claim.storedReservationId,
+                    status: 'Confirmed',
+                    notificationFailed: false
+                });
+            }
+
+            // 3. A new key: do the booking exactly as P10 does.
+            const booking = await service.reserve(guest, room, stay);
+
+            if (booking.outcome === 'Accepted') await keys.complete(key, booking.reservationId);
+            else await keys.release(key); // refused: let a later attempt try again
+
+            return toAnswer(booking);
+        });
+
+        if (answer.status === 201) {
+            await cache.invalidate(); // after the unit of work: the booking is saved in PostgreSQL
         }
 
-        toHttp(response, result);
+        sendAnswer(response, answer);
     });
 
     app.delete('/reservations/:id', async (request, response) => {

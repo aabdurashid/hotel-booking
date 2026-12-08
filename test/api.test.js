@@ -10,6 +10,7 @@ import { BookingService, DateRange, Guest, OverlapRejected, Reservation } from '
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
 import { AvailabilityCache } from '../src/api-cache.js';
+import { InMemoryIdempotencyStore } from '../src/reservations/internal/idempotency-store.js';
 
 const rooms = [new Room('R7', 'Standard'), new Room('R8', 'Deluxe')];
 
@@ -58,6 +59,7 @@ async function startApp(t, slowStepMs = 0) {
     const cache = new AvailabilityCache(new InMemoryKeyValueStore());
 
     const store = new InMemoryReservationStore();
+    const keys = new InMemoryIdempotencyStore(); // one store for the whole test, as one table serves a whole run
 
     const service = new BookingService(
         rooms,
@@ -68,7 +70,7 @@ async function startApp(t, slowStepMs = 0) {
 
     const server = createApi(
         rooms,
-        work => work(service),
+        work => work(service, keys),
         stats,
         cache
     ).listen(0, 'localhost');

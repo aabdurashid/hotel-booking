@@ -7,6 +7,7 @@ import {
     Guest
 } from './src/reservations/index.js';
 import { InMemoryReservationStore } from './src/reservations/internal/store.js';
+import { PostgresIdempotencyStore } from './src/reservations/internal/postgres-idempotency-store.js';
 import { PostgresReservationStore } from './src/reservations/internal/postgres-store.js';
 import { Room } from './src/rooms/index.js';
 import { InMemoryRoomCatalog } from './src/rooms/internal/catalog.js';
@@ -165,18 +166,42 @@ async function runApi() {
         // Step 1 widens the gap between the check and the save, so the race happens on every run.
         const slowStepMs = Number(process.env.HOTEL_SLOW_STEP ?? 0) * 1000;
 
+        // One request: a fresh store, counted for GET /stats; save what changed at the end. P11 wraps
+        // it in one transaction on one pooled client, shared by the reservations and the
+        // idempotency keys, and commits unless the answer is a refusal (not 2xx) - so a refused
+        // booking leaves no key behind, and a crash midway leaves neither the key nor the booking.
         const unitOfWork = async work => {
-            const store = new PostgresReservationStore(pool, rooms);
+            const client = await pool.connect();
+            let broken = false;
 
-            const countedStore = new CountingReservationStore(store, stats);
+            try {
+                await client.query('BEGIN');
 
-            const result = await work(
-                new BookingService(rooms, countedStore, notifications, slowStepMs)
-            );
+                const store = new PostgresReservationStore(client, rooms);
+                const keys = new PostgresIdempotencyStore(client);
 
-            await store.saveChanges();
+                const answer = await work(
+                    new BookingService(rooms, new CountingReservationStore(store, stats), notifications, slowStepMs),
+                    keys
+                );
 
-            return result;
+                await store.saveChanges();
+
+                // A booking answer carries an HTTP status; anything else (a search, a cancel) is
+                // not a refusal.
+                const refused = typeof answer?.status === 'number' && (answer.status < 200 || answer.status >= 300);
+
+                await client.query(refused ? 'ROLLBACK' : 'COMMIT');
+
+                return answer;
+            } catch (error) {
+                // Undo whatever this request wrote. If even that fails, the connection itself is
+                // broken, and release(true) tells the pool to close it rather than reuse it.
+                await client.query('ROLLBACK').catch(() => { broken = true; });
+                throw error;
+            } finally {
+                client.release(broken);
+            }
         };
 
         // Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
