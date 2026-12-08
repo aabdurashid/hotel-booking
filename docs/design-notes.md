@@ -253,3 +253,6 @@ Booking never reads the cache.
 - Step 4: a booking (201) or a cancel (204) sets the cookie `hotel-wrote-at` (the time she wrote, Max-Age 5 s). For those 5 seconds her reads - the booking page and a search that misses the cache - go to the primary; a request with no cookie, or an older one, goes to the replica. The window is about fifty times the worst lag measured in `docs/replica-lag.md` (about 100 ms). The promise belongs to the device that has the cookie.
 
 - After: the replica streams (`streaming | async`), a guest sees her own booking for 5 s from the primary, everybody else reads the replica, a stopped replica falls back to the primary and bookings carry on, and the primary does not wait for the replica. 30 tests pass. Decision in `docs/adr-006-read-replica.md`; measurements and the two experiments in `docs/replica-lag.md`; openapi is 1.4.0.
+
+
+# P12b design notes
