@@ -26,6 +26,13 @@ export class PostgresReservationStore {
         )) > 0;
     }
 
+    // nextval never hands the same number to two callers, and it does not wait for, or roll back
+    // with, the transaction that asked for it. That is exactly what an id needs.
+    async nextReservationId() {
+        const { rows } = await this.#pool.query("SELECT nextval('reservation_ids') AS id");
+        return `R${rows[0].id}`;
+    }
+
     async save(reservation) {
         await this.#pool.query(
             'INSERT INTO reservations VALUES ($1, $2, $3, $4, $5, $6, $7)',

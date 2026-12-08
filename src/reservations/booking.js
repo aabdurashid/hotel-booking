@@ -51,7 +51,7 @@ export class BookingService {
         await wait(this.slowStepMs);
 
         const reservation = new Reservation(
-            `R${101 + (await this.store.count)}`,
+            await this.store.nextReservationId(),
             guest,
             room,
             stay

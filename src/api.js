@@ -38,6 +38,10 @@ export class CountingReservationStore {
         return this.#store.save(reservation);
     }
 
+    nextReservationId() {
+        return this.#store.nextReservationId();
+    }
+
     find(id) {
         this.#stats.databaseQueries++;
         return this.#store.find(id);

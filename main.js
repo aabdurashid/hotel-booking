@@ -143,13 +143,16 @@ async function runApi() {
         const email = new EmailNotificationSender();
         const stats = new Stats();
 
+        // Step 1 widens the gap between the check and the save, so the race happens on every run.
+        const slowStepMs = Number(process.env.HOTEL_SLOW_STEP ?? 0) * 1000;
+
         const unitOfWork = async work => {
             const store = new PostgresReservationStore(pool, rooms);
 
             const countedStore = new CountingReservationStore(store, stats);
 
             const result = await work(
-                new BookingService(rooms, countedStore, email)
+                new BookingService(rooms, countedStore, email, slowStepMs)
             );
 
             await store.saveChanges();
@@ -157,9 +160,12 @@ async function runApi() {
             return result;
         };
 
+        // Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
+        const port = Number(process.env.HOTEL_PORT ?? 5080);
+
         createApi(rooms, unitOfWork, stats, cache)
-            .listen(5080, 'localhost', () => {
-                console.log('Listening on http://localhost:5080');
+            .listen(port, 'localhost', () => {
+                console.log(`Listening on http://localhost:${port}`);
             });
     } catch (error) {
         if (redis.isOpen) {

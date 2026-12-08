@@ -7,6 +7,7 @@
 // save(reservation)           bronni saqlash
 // find(id)                    ID orqali bronni topish
 // countConfirmed(room, stay)  tasdiqlangan bronlar sonini hisoblash
+// nextReservationId()         har so'rovga takrorlanmaydigan yangi ID berish (P09)
 
 export class InMemoryReservationStore {
     #rows = [];
@@ -21,6 +22,11 @@ export class InMemoryReservationStore {
 
     save(reservation) {
         this.#rows.push(reservation);
+    }
+
+    // Safe here for the same reason save is: nothing else can run between the read and the use.
+    nextReservationId() {
+        return `R${101 + this.#rows.length}`;
     }
 
     find(id) {
