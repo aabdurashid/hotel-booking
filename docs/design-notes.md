@@ -187,3 +187,6 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 
 
 # P08 design notes
+
+## Cache rule
+Booking never reads the cache.
