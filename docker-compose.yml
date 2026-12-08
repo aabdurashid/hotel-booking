@@ -1,4 +1,4 @@
-# The hotel booking app's database. Start: docker compose up -d
+# The hotel booking app's database and cache. Start: docker compose up -d
 services:
   db:
     image: postgres:18
@@ -12,5 +12,10 @@ services:
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - hotel-data:/var/lib/postgresql
 
+  cache:
+    image: redis:8
+    ports:
+      - "6379:6379"
+      
 volumes:
   hotel-data:

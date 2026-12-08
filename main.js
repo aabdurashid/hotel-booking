@@ -14,7 +14,7 @@ import { Room } from './src/rooms/index.js';
 import { InMemoryRoomCatalog } from './src/rooms/internal/catalog.js';
 import { PostgresRoomCatalog } from './src/rooms/internal/postgres-catalog.js';
 
-import { createApi } from './src/api.js';
+import { createApi, Stats, CountingReservationStore } from './src/api.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -131,12 +131,15 @@ async function runApi() {
     try {
         const rooms = await new PostgresRoomCatalog(pool).all();
         const email = new EmailNotificationSender();
+        const stats = new Stats();
 
         const unitOfWork = async work => {
             const store = new PostgresReservationStore(pool, rooms);
 
+            const countedStore = new CountingReservationStore(store, stats);
+
             const result = await work(
-                new BookingService(rooms, store, email)
+                new BookingService(rooms, countedStore, email)
             );
 
             await store.saveChanges();
@@ -144,7 +147,7 @@ async function runApi() {
             return result;
         };
 
-        createApi(rooms, unitOfWork)
+        createApi(rooms, unitOfWork, stats)
             .listen(5080, 'localhost', () => {
                 console.log('Listening on http://localhost:5080');
             });

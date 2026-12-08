@@ -1,9 +1,8 @@
-
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 
-import { createApi } from '../src/api.js';
+import { createApi, Stats, CountingReservationStore } from '../src/api.js';
 import { EmailNotificationSender } from '../src/notifications/internal/email.js';
 import { BookingService } from '../src/reservations/index.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
@@ -30,14 +29,22 @@ const omar = {
 };
 
 async function startApp(t) {
+    const stats = new Stats();
+
     const service = new BookingService(
         rooms,
-        new InMemoryReservationStore(),
+        new CountingReservationStore(
+            new InMemoryReservationStore(),
+            stats
+        ),
         new EmailNotificationSender()
     );
 
-    const server = createApi(rooms, work => work(service))
-        .listen(0, 'localhost');
+    const server = createApi(
+        rooms,
+        work => work(service),
+        stats
+    ).listen(0, 'localhost');
 
     await once(server, 'listening');
 

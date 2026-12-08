@@ -6,6 +6,50 @@ const fields = ['guestName', 'guestEmail', 'room', 'checkIn', 'checkOut'];
 const bodyDetail = 'The body must be JSON with guestName, guestEmail, room, checkIn and checkOut.';
 const dateDetail = 'checkIn and checkOut must be dates such as 2026-11-12.';
 
+
+export class Stats {
+    searches = 0;
+    databaseQueries = 0;
+    cacheHits = 0;
+    cacheMisses = 0;
+}
+
+export class CountingReservationStore {
+    #store;
+    #stats;
+
+    constructor(store, stats) {
+        this.#store = store;
+        this.#stats = stats;
+    }
+
+    get count() {
+        this.#stats.databaseQueries++;
+        return this.#store.count;
+    }
+
+    hasOverlap(room, stay) {
+        this.#stats.databaseQueries++;
+        return this.#store.hasOverlap(room, stay);
+    }
+
+    save(reservation) {
+        this.#stats.databaseQueries++;
+        return this.#store.save(reservation);
+    }
+
+    find(id) {
+        this.#stats.databaseQueries++;
+        return this.#store.find(id);
+    }
+
+    countConfirmed(room, stay) {
+        this.#stats.databaseQueries++;
+        return this.#store.countConfirmed(room, stay);
+    }
+}
+
+
 const problem = (response, status, title, detail) =>
     response.status(status).type('application/problem+json')
         .send(JSON.stringify({ title, status, detail }));
@@ -38,7 +82,7 @@ function toHttp(response, result) {
         'checkOut must be after checkIn.');
 }
 
-export function createApi(rooms, unitOfWork) {
+export function createApi(rooms, unitOfWork, stats) {
     const app = express();
 
     app.use(express.json());
@@ -48,6 +92,10 @@ export function createApi(rooms, unitOfWork) {
         response.type('text/html').send(`<pre>${yaml.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>`);
     });
 
+    app.get('/stats', (request, response) => {
+        const { searches, databaseQueries, cacheHits, cacheMisses } = stats;
+        response.json({ searches, databaseQueries, cacheHits, cacheMisses });
+    });
 
     app.get('/rooms/availability', async (request, response) => {
         const { checkIn, checkOut, limit = '20', after = '' } = request.query;
@@ -75,6 +123,8 @@ export function createApi(rooms, unitOfWork) {
             return problem(response, 400, 'InvalidRequest',
                 'limit must be a whole number from 1 to 100.');
         }
+
+        stats.searches++;
 
         const free = await unitOfWork(service => service.findFreeRooms(stay));
 

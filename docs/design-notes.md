@@ -183,3 +183,7 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 - All checks passed: 15 tests, demo, race and API.
 - Seven API requests passed with expected HTTP responses.
 - Restart check passed: PostgreSQL preserved reservation data.
+
+
+
+# P08 design notes
