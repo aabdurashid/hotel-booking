@@ -242,7 +242,14 @@ export function createApi(rooms, unitOfWork, stats, cache, notificationCounts = 
             const claim = await keys.claim(key, hash);
 
             if (!claim.claimed) {
-                // 2. Seen before: this is a retry. Do not book; answer with the reservation the
+                // 2. Seen before. Is it the same request, or the same key on a different one? A
+                // client that reuses a key has a bug: tell it plainly rather than guessing.
+                if (claim.storedHash !== hash) {
+                    return problemAnswer(422, 'IdempotencyKeyReused',
+                        'This key was used for a different request.');
+                }
+
+                // Same request: this is a retry. Do not book; answer with the reservation the
                 // first attempt made. The work is not repeated, the answer is.
                 return jsonAnswer(201, {
                     id: claim.storedReservationId,

@@ -332,3 +332,32 @@ test('the same key twice makes one booking and returns the same id', async t => 
     assert.equal(await retry.text(), await first.text());
     assert.equal(send.store.count, 1, 'the retry did not book again');
 });
+
+test('a key reused for a different request is refused with 422', async t => {
+    const send = await startApp(t);
+
+    const first = await booking(send, 'k-7f3a', maya);
+    const reused = await booking(send, 'k-7f3a', { ...maya, room: 'R8' });
+
+    assert.equal(first.status, 201);
+    assert.equal(reused.status, 422);
+
+    assert.equal(
+        await reused.text(),
+        '{"title":"IdempotencyKeyReused","status":422,"detail":"This key was used for a different request."}'
+    );
+
+    assert.equal(send.store.count, 1, 'the reused key booked nothing');
+});
+
+test('two different keys make two bookings', async t => {
+    const send = await startApp(t);
+
+    const first = await booking(send, 'k-one', maya);
+    const second = await booking(send, 'k-two', { ...maya, room: 'R8' });
+
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    assert.notEqual(await first.text(), await second.text());
+    assert.equal(send.store.count, 2, 'ordinary bookings still work');
+});

@@ -234,3 +234,5 @@ Booking never reads the cache.
 - Step 1 test: the same Idempotency-Key is sent twice with the same booking; it asserts both answers are 201 with identical bodies and exactly one reservation. Today the retry gets 409 Unavailable, because P09's rule sees R7 already taken by Maya's own first attempt.
 
 - Step 4: a duplicate-key error (SQLSTATE 23505) on `idempotency_keys` no longer means a failure: it means "this request has been seen before". The store rolls back to its savepoint, reads the reservation id stored under the key, and the endpoint answers 201 with it instead of booking again.
+
+- Step 5: the hash of the request is stored with the key. A repeat with the same key and the same hash is a retry (answer the stored booking); the same key with a different hash is a client bug, answered 422 IdempotencyKeyReused rather than guessed at.
