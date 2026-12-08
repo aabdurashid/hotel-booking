@@ -169,3 +169,10 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 2. **Error identification:** Client xatoni aniqlash uchun `title` qiymatidan foydalanadi. `detail` esa foydalanuvchiga tushunarli izoh beradi va o‘zgarishi mumkin.
 
 3. **Room type:** Room type oldindan belgilangan fixed list emas. U `rooms` jadvalidan olinadi, masalan Standard yoki Deluxe.
+
+
+## API tests
+- GET availability → 200, R7 va R8 qaytadi.
+- POST reservation: Maya uchun 201, Omar uchun 409 Unavailable.
+- POST invalid dates → 400 InvalidDates.
+- DELETE reservation: birinchi urinish 204, ikkinchisi 404 NotFound.
