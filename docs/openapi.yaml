@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hotel booking API
-  version: 1.1.0
+  version: 1.2.0
   description: Search free rooms, book a room and cancel a reservation.
 servers:
   - url: http://localhost:5080
@@ -9,8 +9,8 @@ paths:
   /stats:
     get:
       operationId: getStats
-      summary: What the searches cost since the app started
-      description: Four counters for measuring the search. They start at 0 when the app starts and count this running app only (each instance has its own). databaseQueries counts every question the reservation store sends to PostgreSQL.
+      summary: What the searches and the confirmation queue cost since the app started
+      description: Four counters for measuring the search, and four for the confirmation queue (present when the app is wired with a queue). They start at 0 when the app starts and count this running app only (each instance has its own). databaseQueries counts every question the reservation store sends to PostgreSQL.
       responses:
         "200":
           description: The four counters.
@@ -23,6 +23,10 @@ paths:
                 databaseQueries: 2000
                 cacheHits: 0
                 cacheMisses: 0
+                notificationsAccepted: 11
+                notificationsRejected: 19
+                notificationsCompleted: 11
+                notificationsQueued: 0
   /rooms/availability:
     get:
       operationId: findFreeRooms
@@ -126,7 +130,23 @@ components:
         cacheMisses:
           type: integer
           minimum: 0
-          description: Searches that found no copy and asked PostgreSQL.  
+          description: Searches that found no copy and asked PostgreSQL.
+        notificationsAccepted:
+          type: integer
+          minimum: 0
+          description: Confirmation emails the queue took.
+        notificationsRejected:
+          type: integer
+          minimum: 0
+          description: Confirmation emails refused because the queue was full. The booking still succeeded.
+        notificationsCompleted:
+          type: integer
+          minimum: 0
+          description: Confirmation emails the worker has finished sending.
+        notificationsQueued:
+          type: integer
+          minimum: 0
+          description: Confirmation emails waiting right now.
     Room:
       type: object
       required: [number, type]

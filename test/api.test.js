@@ -3,7 +3,9 @@ import { once } from 'node:events';
 import test from 'node:test';
 
 import { createApi, Stats, CountingReservationStore } from '../src/api.js';
+import { Confirmation } from '../src/notifications/index.js';
 import { EmailNotificationSender } from '../src/notifications/internal/email.js';
+import { QueuedNotificationSender } from '../src/notifications/internal/queued.js';
 import { BookingService, DateRange, Guest, OverlapRejected, Reservation } from '../src/reservations/index.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
@@ -241,4 +243,71 @@ test('the store refuses an overlapping save even without the pre-check', () => {
 
     assert.throws(() => store.save(overlapping), OverlapRejected);
     assert.equal(store.countConfirmed(rooms[0], stay), 1);
+});
+
+// ---------------------------------------------------------------- P10
+const confirmation = number => new Confirmation(
+    `R${100 + number}`,
+    `guest${number}@example.com`,
+    'R7',
+    new Date('2026-12-01T00:00:00Z'),
+    new Date('2026-12-02T00:00:00Z')
+);
+
+test('a booking does not wait for a slow confirmation', async () => {
+    // The whole point of the queue: a one-second email must not cost the guest a second.
+    const slow = new EmailNotificationSender(1);
+    const notifications = new QueuedNotificationSender(slow, 10, 1);
+
+    const started = performance.now();
+    notifications.sendConfirmation(confirmation(1));
+    const handedOver = performance.now() - started;
+
+    assert.ok(handedOver < 100, 'handing the email to the queue must be immediate');
+    assert.equal(slow.sent, 0, 'and the email has not been sent yet');
+    assert.equal(notifications.counts().accepted, 1);
+
+    await notifications.close({ drain: false });
+});
+
+test('a burst larger than the bound is refused and counted', async () => {
+    // Thirty confirmations into a queue of ten. The exact split depends on whether the worker got a
+    // turn during the burst, so what is asserted is what the bound promises rather than a number.
+    const notifications = new QueuedNotificationSender(new EmailNotificationSender(1), 10, 1);
+
+    for (let number = 0; number < 30; number += 1) {
+        notifications.sendConfirmation(confirmation(number));
+    }
+
+    const counts = notifications.counts();
+
+    assert.equal(counts.accepted + counts.rejected, 30, 'every confirmation is accounted for');
+    assert.ok(counts.queued <= 10, 'the queue never grows past its bound');
+    assert.ok(counts.rejected > 0, 'and the bound really did refuse some');
+
+    // Not an equality: a worker may be part-way through sending one job, so it is neither queued
+    // nor completed yet. At most one per worker can be in flight.
+    const inFlight = counts.accepted - counts.completed - counts.queued;
+
+    assert.ok(inFlight >= 0 && inFlight <= 1, 'at most one job per worker can be in flight');
+
+    await notifications.close({ drain: false });
+});
+
+test('a drained shutdown finishes everything it accepted', async () => {
+    const slow = new EmailNotificationSender(0.02);
+    const notifications = new QueuedNotificationSender(slow, 10, 1);
+
+    for (let number = 0; number < 10; number += 1) {
+        notifications.sendConfirmation(confirmation(number));
+    }
+
+    await notifications.close({ drain: true });
+
+    const counts = notifications.counts();
+
+    assert.equal(counts.accepted, 10);
+    assert.equal(counts.completed, 10);
+    assert.equal(counts.queued, 0);
+    assert.equal(slow.sent, 10);
 });

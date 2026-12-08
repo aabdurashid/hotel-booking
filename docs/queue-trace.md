@@ -70,3 +70,45 @@ emails: a mail server problem becomes a booking outage.
 would sit in memory, one more every time a guest booked, with a worker finishing one a
 second (over eight hours of work). The process would keep growing until it ran out of
 memory and died, taking every booking down with it.
+
+## With a bound, and counted rejections
+
+The same burst, against the default bound (`HOTEL_QUEUE_CAPACITY` = 10), app started with
+`HOTEL_EMAIL_SECONDS=1`:
+
+```
+Sending 30 bookings, one after another...
+
+Accepted: 30
+Rejected: 0
+Slowest booking: 87 ms
+Total: 0.4 s
+
+GET /stats
+{"searches":0,"databaseQueries":60,"cacheHits":0,"cacheMisses":0,"notificationsAccepted":11,"notificationsRejected":19,"notificationsCompleted":0,"notificationsQueued":10}
+```
+
+And once the worker had caught up (about eleven seconds later):
+
+```
+{"searches":0,"databaseQueries":60,"cacheHits":0,"cacheMisses":0,"notificationsAccepted":11,"notificationsRejected":19,"notificationsCompleted":11,"notificationsQueued":0}
+```
+
+Every booking was accepted: all 30 guests have their rooms. 19 confirmation emails were
+refused on purpose because the queue was full. `accepted + rejected` is 30, `queued` never
+went above 10, and after the catch-up `accepted = completed` (11) with `queued = 0`.
+
+Three things are always true, whatever the exact split: `queued` never goes above the bound;
+every booking succeeds (a refused email is not a refused room); and
+`accepted = completed + queued + whatever is in flight`.
+
+**What a refused confirmation is:** not a failed booking (the R6 rule from P04 again), but
+not free either: 19 guests have a reservation nobody told them about. It is acceptable only
+because it is counted and visible.
+
+**What does `rejected` being above zero in normal running tell you?** That the bound, the
+worker count or the sender is wrong. Normally it should be zero, and `queued` tells you which.
+
+Three tests keep this true (22 green): a booking does not wait for a slow confirmation, a
+burst larger than the bound is refused and counted, and a drained shutdown finishes
+everything it accepted.
