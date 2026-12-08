@@ -94,6 +94,12 @@ export class BookingService {
         return new BookingResult('Accepted', reservation.id);
     }
 
+    // P12: one reservation, for the guest's booking page. It is a read, so it may be given a store
+    // that is a moment behind.
+    async findReservation(reservationId) {
+        return await this.store.find(reservationId);
+    }
+
     async cancel(reservationId) {
         return (await this.store.find(reservationId))?.cancel() ?? false;
     }

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 
 import { createApi, Stats, CountingReservationStore } from '../src/api.js';
+import { READ_FROM_HEADER, ReadFrom } from '../src/api-reads.js';
 import { Confirmation } from '../src/notifications/index.js';
 import { EmailNotificationSender } from '../src/notifications/internal/email.js';
 import { QueuedNotificationSender } from '../src/notifications/internal/queued.js';
@@ -55,7 +56,10 @@ class InMemoryKeyValueStore {
     }
 }
 
-async function startApp(t, slowStepMs = 0) {
+// P12: replicaIsBehind gives the app a replica that never receives a write - a replica whose replay
+// is paused, as Step 3 pauses the real one. Otherwise the replica is the primary's own store: a
+// replica that is never behind, which is what every test before P12 assumes.
+async function startApp(t, slowStepMs = 0, { replicaIsBehind = false } = {}) {
     const stats = new Stats();
     const cache = new AvailabilityCache(new InMemoryKeyValueStore());
 
@@ -69,9 +73,21 @@ async function startApp(t, slowStepMs = 0) {
         slowStepMs
     );
 
+    const replica = replicaIsBehind
+        ? new BookingService(
+            rooms,
+            new CountingReservationStore(new InMemoryReservationStore(), stats),
+            new EmailNotificationSender()
+        )
+        : service;
+
     const server = createApi(
         rooms,
-        work => work(service, keys),
+        work => work(service, keys), // a list in memory has nothing to save at the end of a request
+        async (wanted, work) => ({
+            answer: await work(wanted === ReadFrom.Primary ? service : replica),
+            from: wanted
+        }),
         stats,
         cache
     ).listen(0, 'localhost');
@@ -405,4 +421,40 @@ test('the retry helper stops at its deadline', async () => {
 
     assert.equal(attempts, 3, 'ends at 300, 700, 1200; at 1200 the 400 ms wait would pass 1000 ms');
     assert.equal(slept, 300, '100 + 200, and then it stopped');
+});
+
+// ---------------------------------------------------------------- P12: a second database
+
+// A GET that sends back the cookie an earlier answer set, the way a browser would.
+const read = (send, path, after = null) => send('GET', path, undefined, after
+    ? { Cookie: after.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; ') }
+    : {});
+
+const answeredBy = response => response.headers.get(READ_FROM_HEADER);
+
+test('a booking can be read back', async t => {
+    const send = await startApp(t);
+
+    await send('POST', '/reservations', maya);
+
+    const page = await send('GET', '/reservations/R101');
+
+    assert.equal(page.status, 200);
+
+    assert.equal(
+        await page.text(),
+        '{"id":"R101","room":"R7","checkIn":"2026-11-12","checkOut":"2026-11-14","status":"Confirmed"}'
+    );
+
+    assert.equal((await send('GET', '/reservations/R999')).status, 404);
+});
+
+test('a guest sees her own booking while the replica is behind', async t => {
+    const send = await startApp(t, 0, { replicaIsBehind: true });
+    const booked = await send('POST', '/reservations', maya);
+
+    const page = await read(send, '/reservations/R101', booked);
+
+    assert.equal(page.status, 200, 'in Step 3 this is 404: the replica does not have it yet');
+    assert.equal(answeredBy(page), 'primary');
 });

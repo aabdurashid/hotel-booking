@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import express from 'express';
+import { READ_FROM_HEADER, ReadFrom } from './api-reads.js';
 import { DateRange, Guest } from './reservations/index.js';
 
 const fields = ['guestName', 'guestEmail', 'room', 'checkIn', 'checkOut'];
@@ -102,8 +103,18 @@ function sendAnswer(response, answer) {
         : response.status(answer.status).json(answer.body);
 }
 
+// A date as the booking page shows it: 2026-11-12.
+const day = date => date.toISOString().slice(0, 10);
+
+// P12: a read answers with which database it came from, then the answer itself.
+function answered(response, { answer, from }) {
+    response.set(READ_FROM_HEADER, from);
+    return sendAnswer(response, answer);
+}
+
 // notificationCounts is optional: when the app is wired with a queue it answers the queue's four counters.
-export function createApi(rooms, unitOfWork, stats, cache, notificationCounts = null) {
+// reads(wanted, work) runs one read on the database asked for and answers { answer, from }.
+export function createApi(rooms, unitOfWork, reads, stats, cache, notificationCounts = null) {
     const app = express();
 
     app.use(express.json());
@@ -172,7 +183,11 @@ export function createApi(rooms, unitOfWork, stats, cache, notificationCounts = 
         } else {
             stats.cacheMisses++;
 
-            free = await unitOfWork(service => service.findFreeRooms(stay));
+            // P12: a cache miss is a read that may be a moment old, so it goes to the replica.
+            const read = await reads(ReadFrom.Replica, service => service.findFreeRooms(stay));
+
+            free = read.answer;
+            response.set(READ_FROM_HEADER, read.from);
 
             const value = free
                 .map(room => room.number)
@@ -272,6 +287,25 @@ export function createApi(rooms, unitOfWork, stats, cache, notificationCounts = 
         }
 
         sendAnswer(response, answer);
+    });
+
+    // P12: one reservation - the guest's booking page. It reads the replica.
+    app.get('/reservations/:id', async (request, response) => {
+        const { id } = request.params;
+
+        answered(response, await reads(ReadFrom.Replica, async service => {
+            const found = await service.findReservation(id);
+
+            if (!found) return problemAnswer(404, 'NotFound', `There is no reservation ${id}.`);
+
+            return jsonAnswer(200, {
+                id: found.id,
+                room: found.room.number,
+                checkIn: day(found.stay.checkIn),
+                checkOut: day(found.stay.checkOut),
+                status: found.status
+            });
+        }));
     });
 
     app.delete('/reservations/:id', async (request, response) => {

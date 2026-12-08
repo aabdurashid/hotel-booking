@@ -15,6 +15,7 @@ import { PostgresRoomCatalog } from './src/rooms/internal/postgres-catalog.js';
 import { createApi, Stats, CountingReservationStore } from './src/api.js';
 import { createClient } from 'redis';
 import { AvailabilityCache, RedisKeyValueStore } from './src/api-cache.js';
+import { ReadFrom } from './src/api-reads.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -166,6 +167,50 @@ async function runApi() {
         // Step 1 widens the gap between the check and the save, so the race happens on every run.
         const slowStepMs = Number(process.env.HOTEL_SLOW_STEP ?? 0) * 1000;
 
+        // P12: the same tables on the replica, through a second pool: one pool is one database. It
+        // connects on the first read, not now, so the app starts even while the replica is down. A
+        // stopped replica must cost a reader one second at most before the primary answers.
+        const replica = new pg.Pool({
+            host: '127.0.0.1',
+            port: Number(process.env.HOTEL_REPLICA_PORT ?? 5434),
+            database: 'hotel',
+            user: 'hotel',
+            password: 'hotel',
+            connectionTimeoutMillis: 1000
+        });
+
+        // When the replica stops it closes the connections this pool keeps open between reads; with
+        // nobody listening, Node.js would end the program. The next read opens a new connection,
+        // or falls back to the primary and prints the one line that says so.
+        replica.on('error', () => {});
+
+        // An error that came from the database or the connection to it, not from our own code.
+        const cameFromPostgres = error =>
+            typeof error?.code === 'string' || /connect|connection|timeout/i.test(error?.message ?? '');
+
+        // One read, on the database the API asked for. No transaction and nothing to save: a read
+        // changes nothing, so the store is given the pool itself, and each query borrows a
+        // connection and hands it straight back. If the replica fails to answer - stopped,
+        // restarting, refusing connections - the read is asked again on the primary, which always
+        // has the answer, and Hotel-Read-From says so.
+        const readOn = (database, work) => work(
+            new BookingService(rooms, new CountingReservationStore(new PostgresReservationStore(database, rooms), stats), notifications)
+        );
+
+        const reads = async (wanted, work) => {
+            if (wanted === ReadFrom.Replica) {
+                try {
+                    return { answer: await readOn(replica, work), from: ReadFrom.Replica };
+                } catch (error) {
+                    if (!cameFromPostgres(error)) throw error;
+
+                    console.log(`The replica did not answer (${error.message || error.code}); reading from the primary.`);
+                }
+            }
+
+            return { answer: await readOn(pool, work), from: ReadFrom.Primary };
+        };
+
         // One request: a fresh store, counted for GET /stats; save what changed at the end. P11 wraps
         // it in one transaction on one pooled client, shared by the reservations and the
         // idempotency keys, and commits unless the answer is a refusal (not 2xx) - so a refused
@@ -231,7 +276,7 @@ async function runApi() {
             });
         }
 
-        createApi(rooms, unitOfWork, stats, cache, () => notifications.counts())
+        createApi(rooms, unitOfWork, reads, stats, cache, () => notifications.counts())
             .listen(port, 'localhost', () => {
                 console.log(`Listening on http://localhost:${port}`);
             });

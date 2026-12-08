@@ -244,3 +244,8 @@ Booking never reads the cache.
 - 26 tests pass (22 + 4: same key twice, reused key 422, two different keys, retry helper deadline).
 - A retry with the same Idempotency-Key gets the first booking back (201, same id) and books nothing; a reused key gets 422; no header behaves as in P10.
 - Decision in `docs/adr-005-idempotent-booking.md`; openapi is 1.3.0.
+
+
+# P12 design notes
+
+- Step 3: the refresh said 404 although the booking existed because the booking page reads the replica, and the replica had not replayed the INSERT yet (its replay was paused). It answered truthfully about the rows it had; nothing is broken, it is behind. The 201 came from the primary, the 404 from the replica (Hotel-Read-From: replica).
