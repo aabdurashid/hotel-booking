@@ -182,6 +182,30 @@ async function runApi() {
         // Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
         const port = Number(process.env.HOTEL_PORT ?? 5080);
 
+        // P10 Step 6: drain the queue before the worker stops, so a polite shutdown owes nobody an
+        // email. Nothing here helps with kill -9: see docs/queue-trace.md.
+        for (const signal of ['SIGINT', 'SIGTERM']) {
+            process.on(signal, async () => {
+                const { accepted, completed, queued } = notifications.counts();
+
+                console.log(
+                    `Stopping the app with ${accepted} confirmations accepted and ${completed} sent so far...`
+                );
+                console.log(`Draining the notification queue: ${queued} to go`);
+
+                await notifications.close({ drain: true });
+
+                const counts = notifications.counts();
+
+                console.log('Notification worker stopped.');
+                console.log(
+                    `accepted=${counts.accepted}  completed=${counts.completed}  queued=${counts.queued}`
+                );
+
+                process.exit(0);
+            });
+        }
+
         createApi(rooms, unitOfWork, stats, cache, () => notifications.counts())
             .listen(port, 'localhost', () => {
                 console.log(`Listening on http://localhost:${port}`);

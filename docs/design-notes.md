@@ -210,3 +210,13 @@ Booking never reads the cache.
 
 
 # P10 design notes
+
+## Choosing a concurrency model for the confirmation email
+
+- **Actor (one mailbox per room):** not chosen, because a room's bookings would be serialised too, which moves the booking rule out of the database that ADR-003 just chose to protect it.
+- **Reactive pipeline:** not chosen, because there is only one stage, and the library and operators are a lot to take on for one email.
+- **Fork-join:** not chosen, because the email is not part of the booking and nobody waits for it, so there is nothing to split and join.
+- **Structured concurrency:** not chosen, because it guarantees work cannot outlive its scope, and the point here is that the email outlives the request.
+- **Software transactional memory:** not chosen, because there is no shared state to compose; the queue is the only shared thing and it is already safe.
+- **Kept: a bounded in-memory queue with one worker and counted rejections:** it is the simplest thing that has a limit, and for one fire-and-forget stage that is the right size of design.
+- **What it still cannot do:** survive the process dying, because a killed process loses the queue and nothing records what was lost (P17, the transactional outbox).

@@ -112,3 +112,55 @@ worker count or the sender is wrong. Normally it should be zero, and `queued` te
 Three tests keep this true (22 green): a booking does not wait for a slow confirmation, a
 burst larger than the bound is refused and counted, and a drained shutdown finishes
 everything it accepted.
+
+## What stopping the app does
+
+The queue is in memory, so what happens to what is in it when the app stops is a decision,
+and the default is to lose it. `main.js` now listens for `SIGINT` and `SIGTERM` and calls
+`notifications.close({ drain: true })` before the process exits. `close` empties the queue
+first, then stops the worker.
+
+Measured with the same queued sender (10 confirmations accepted, a 0.2 s sender, stopped
+after about 0.7 s so 3 were sent), once with the drain and once without:
+
+```
+--- polite shutdown (drain)
+Stopping the app with 10 confirmations accepted and 3 sent so far...
+
+Draining the notification queue: 6 to go
+Notification worker stopped.
+
+accepted=10  completed=10  queued=0
+Nobody was owed an email.
+
+--- without the drain
+Stopping the app with 10 confirmations accepted and 3 sent so far...
+
+(no drain) Notification worker stopped.
+
+accepted=10  completed=4  queued=6
+accepted == completed + queued: true
+```
+
+(6 to go and not 7: the worker had one more job in flight, which finished and counted as
+completed.)
+
+Look at the second one again: `accepted == completed + queued` is still **true**. Nothing is
+lost yet; those six confirmations are still on the queue, honestly counted as queued. They are
+lost a moment later, when the process exits and the queue goes with it, and at that moment no
+counter changes, no log line is written and nothing anywhere remembers that six guests were
+owed an email. That is why the drain exists, and why it is not enough: it makes a polite
+shutdown lose nothing, and does nothing at all for `kill -9`.
+
+## What this design still loses
+
+| Case | What happens |
+|---|---|
+| Ctrl+C, or a normal deploy | The queue is drained. Nobody is owed an email. |
+| `kill -9`, a crashed container, a power cut | Everything queued is gone. No counter changes and nothing is logged. |
+| A send that throws | The confirmation stays counted as accepted but never completed, so `accepted` stops equalling `completed + queued`. That is the only signal. |
+
+A killed process costs every confirmation that was still waiting: those guests have a room
+and will never be told. The honest fix is to write the job into the database in the same
+transaction as the booking, so the two are saved or lost together. That is the
+**transactional outbox**, and P17 builds it.
