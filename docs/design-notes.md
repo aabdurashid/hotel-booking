@@ -157,3 +157,15 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 - Tests: 8 original tests and 3 architecture tests pass (11 total).
 - Demo: All nine output lines match the original output.
 - Race: Double booking is still reproduced; both requests are accepted.
+
+
+
+# P07 design notes
+
+## API decisions
+
+1. **Room ordering:** Xonalar raqami text tartibida saralanadi. Masalan, R10 R7 dan oldin keladi. `after` ham shu tartibda ishlaydi.
+
+2. **Error identification:** Client xatoni aniqlash uchun `title` qiymatidan foydalanadi. `detail` esa foydalanuvchiga tushunarli izoh beradi va o‘zgarishi mumkin.
+
+3. **Room type:** Room type oldindan belgilangan fixed list emas. U `rooms` jadvalidan olinadi, masalan Standard yoki Deluxe.
