@@ -95,19 +95,19 @@ export class BookingService {
             throw error;
         }
 
-        try {
-            await this.notifications.sendConfirmation(
-                new Confirmation(
-                    reservation.id,
-                    guest.email,
-                    room.number,
-                    stay.checkIn,
-                    stay.checkOut
-                )
-            );
-        } catch {
-            return new BookingResult('Accepted', reservation.id, true);
-        }
+        // P12c: the note is part of the booking now (a row in the booking's own transaction), so a
+        // note that cannot be written must fail the booking. P10's rule - "a failed message must
+        // not undo the booking" - was right for a queue in memory and is wrong for a row in the
+        // same commit.
+        await this.notifications.sendConfirmation(
+            new Confirmation(
+                reservation.id,
+                guest.email,
+                room.number,
+                stay.checkIn,
+                stay.checkOut
+            )
+        );
 
         return new BookingResult('Accepted', reservation.id);
     }

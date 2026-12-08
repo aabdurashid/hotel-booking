@@ -267,3 +267,5 @@ Booking never reads the cache.
 
 
 # P12c design notes
+
+- Step 2: the confirmation is a row in the booking's own transaction (`outbox`), carried by a relay (publish first, mark second) through a Redis stream to an email service that records every note id it handled. A failed note now fails the booking (P10's notificationFailed rule is gone). 37 tests pass.

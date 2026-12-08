@@ -56,3 +56,22 @@ CREATE TABLE decisions (
     decision       text        NOT NULL CHECK (decision IN ('commit', 'abort')),
     decided_at     timestamptz NOT NULL DEFAULT now()
 );
+
+-- P12c Step 2: the outbox. "Somebody must be told" is a row in the booking's own transaction, so it
+-- commits or rolls back with the booking. The relay publishes it to the broker, then marks it sent.
+CREATE TABLE outbox (
+    id             bigint      GENERATED ALWAYS AS IDENTITY (START WITH 9001) PRIMARY KEY,
+    event          text        NOT NULL,
+    reservation_id text        NOT NULL,
+    payload        jsonb       NOT NULL,
+    sent           boolean     NOT NULL DEFAULT false,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (reservation_id, event)
+);
+
+-- Every note the email service has acted on: a note handed over twice is emailed once.
+CREATE TABLE emails (
+    note_id        bigint      PRIMARY KEY,
+    reservation_id text        NOT NULL,
+    sent_at        timestamptz NOT NULL DEFAULT now()
+);

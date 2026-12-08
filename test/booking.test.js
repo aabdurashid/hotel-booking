@@ -119,14 +119,12 @@ test('one confirmation per accepted booking', async () => {
     assert.deepEqual(sender.sent, ['R101', 'R102']);
 });
 
-test('a failed confirmation keeps the booking', async () => {
-    const { service, store } = newService(true);
+// P12c: the note is written in the booking's own transaction, so a note that cannot be written
+// fails the booking (the unit of work then rolls the booking back with it).
+test('a note that cannot be written fails the booking', async () => {
+    const { service } = newService(true);
 
-    const result = await service.reserve(maya, r7, nov(12, 14));
-
-    assert.equal(String(result), 'Accepted R101');
-    assert.equal(result.notificationFailed, true);
-    assert.equal(store.count, 1);
+    await assert.rejects(service.reserve(maya, r7, nov(12, 14)), /The mail server is down/);
 });
 
 test('SMS confirmations need no change to BookingService', async () => {

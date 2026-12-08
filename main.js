@@ -1,6 +1,8 @@
 import pg from 'pg';
 import { EmailNotificationSender } from './src/notifications/internal/email.js';
-import { QueuedNotificationSender } from './src/notifications/internal/queued.js';
+import { RedisStreamBroker } from './src/notifications/internal/broker.js';
+import { EmailService } from './src/notifications/internal/email-service.js';
+import { OutboxNotificationSender, OutboxRelay } from './src/notifications/internal/outbox.js';
 import {
     BookingService,
     DateRange,
@@ -196,16 +198,11 @@ async function runApi() {
 
     try {
         const rooms = await new PostgresRoomCatalog(pool).all();
-        // P10: HOTEL_EMAIL_SECONDS makes the sender as slow as a real mail server.
-        // The queue is what keeps that out of the request.
+        // P10: HOTEL_EMAIL_SECONDS makes the sender as slow as a real mail server. Since P12c the
+        // booking does not send anything: it writes a note in its own transaction, and the email
+        // service sends it from the broker, so a slow mail server never touches a request.
         const email = new EmailNotificationSender(
             Number(process.env.HOTEL_EMAIL_SECONDS ?? 0)
-        );
-
-        const notifications = new QueuedNotificationSender(
-            email,
-            Number(process.env.HOTEL_QUEUE_CAPACITY ?? 10),
-            Number(process.env.HOTEL_WORKERS ?? 1)
         );
         const stats = new Stats();
 
@@ -247,7 +244,7 @@ async function runApi() {
         // restarting, refusing connections - the read is asked again on the primary, which always
         // has the answer, and Hotel-Read-From says so.
         const readOn = (database, work) => work(
-            new BookingService(rooms, new CountingReservationStore(new PostgresReservationStore(database, rooms), stats), null, notifications)
+            new BookingService(rooms, new CountingReservationStore(new PostgresReservationStore(database, rooms), stats), null, null)
         );
 
         const reads = async (wanted, work) => {
@@ -284,7 +281,7 @@ async function runApi() {
                 const keys = new PostgresIdempotencyStore(client);
 
                 const answer = await work(
-                    new BookingService(rooms, new CountingReservationStore(store, stats), deposits, notifications, slowStepMs),
+                    new BookingService(rooms, new CountingReservationStore(store, stats), deposits, new OutboxNotificationSender(client), slowStepMs),
                     keys
                 );
 
@@ -337,31 +334,53 @@ async function runApi() {
         // Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
         const port = Number(process.env.HOTEL_PORT ?? 5080);
 
-        // P10 Step 6: drain the queue before the worker stops, so a polite shutdown owes nobody an
-        // email. Nothing here helps with kill -9: see docs/queue-trace.md.
-        for (const signal of ['SIGINT', 'SIGTERM']) {
-            process.on(signal, async () => {
-                const { accepted, completed, queued } = notifications.counts();
+        // P12c Step 2: the relay and the email service, each on its own connections - one to the hotel
+        // database, one to the broker - so neither ever waits for a connection a request is holding.
+        // Each has a pool of one hotel connection, and maxUses: 1 closes that connection after every
+        // pass: node-postgres cannot test a connection before handing it out, so one that died when
+        // the database restarted is never used again. A stopped database fails a pass in two
+        // seconds, and the loop says so once. The broker file gives the broker two seconds for
+        // anything and retries nothing.
+        const ownPool = () => {
+            const own = new pg.Pool({ ...hotelDatabase, max: 1, maxUses: 1, connectionTimeoutMillis: 2000 });
+            own.on('error', () => {});
+            return own;
+        };
+        const relayPool = ownPool();
+        const emailPool = ownPool();
+        const brokerPort = Number(process.env.HOTEL_BROKER_PORT ?? 6380);
 
-                console.log(
-                    `Stopping the app with ${accepted} confirmations accepted and ${completed} sent so far...`
-                );
-                console.log(`Draining the notification queue: ${queued} to go`);
+        // One transaction on a pool of its own: BEGIN, the work, COMMIT.
+        const inTransaction = async (own, work) => {
+            const connection = await own.connect();
 
-                await notifications.close({ drain: true });
+            try {
+                await connection.query('BEGIN');
+                const result = await work(connection);
+                await connection.query('COMMIT');
+                return result;
+            } catch (error) {
+                await connection.query('ROLLBACK').catch(() => {});
+                throw error;
+            } finally {
+                connection.release(true);
+            }
+        };
 
-                const counts = notifications.counts();
+        // Step 2: the relay dies after the broker has the note and before the outbox says so.
+        // process.exit stops the program at once, the way a crash does: nothing unwinds, and the
+        // pass never commits.
+        const beforeMark = noteId => {
+            if (process.env.HOTEL_CRASH_BEFORE_MARK === '1') {
+                console.log(`HOTEL_CRASH_BEFORE_MARK: note ${noteId} is published and not marked sent - stopping now.`);
+                process.exit(1);
+            }
+        };
 
-                console.log('Notification worker stopped.');
-                console.log(
-                    `accepted=${counts.accepted}  completed=${counts.completed}  queued=${counts.queued}`
-                );
+        new OutboxRelay(work => inTransaction(relayPool, work), new RedisStreamBroker(brokerPort), beforeMark).start();
+        new EmailService(work => inTransaction(emailPool, work), new RedisStreamBroker(brokerPort), email).start();
 
-                process.exit(0);
-            });
-        }
-
-        createApi(rooms, unitOfWork, reads, ownWrites, stats, cache, () => notifications.counts())
+        createApi(rooms, unitOfWork, reads, ownWrites, stats, cache)
             .listen(port, 'localhost', () => {
                 console.log(`Listening on http://localhost:${port}`);
             });
