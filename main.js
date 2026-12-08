@@ -15,7 +15,7 @@ import { PostgresRoomCatalog } from './src/rooms/internal/postgres-catalog.js';
 import { createApi, Stats, CountingReservationStore } from './src/api.js';
 import { createClient } from 'redis';
 import { AvailabilityCache, RedisKeyValueStore } from './src/api-cache.js';
-import { ReadFrom } from './src/api-reads.js';
+import { ReadFrom, ReadYourWrites } from './src/api-reads.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -184,6 +184,14 @@ async function runApi() {
         // or falls back to the primary and prints the one line that says so.
         replica.on('error', () => {});
 
+        // P12: how long a guest's own reads stay on the primary after she writes. It must be far
+        // longer than the lag measured in docs/replica-lag.md; HOTEL_READ_YOUR_WRITES_SECONDS
+        // changes it.
+        const ownWrites = new ReadYourWrites(
+            Date.now,
+            Number(process.env.HOTEL_READ_YOUR_WRITES_SECONDS ?? 5)
+        );
+
         // An error that came from the database or the connection to it, not from our own code.
         const cameFromPostgres = error =>
             typeof error?.code === 'string' || /connect|connection|timeout/i.test(error?.message ?? '');
@@ -276,7 +284,7 @@ async function runApi() {
             });
         }
 
-        createApi(rooms, unitOfWork, reads, stats, cache, () => notifications.counts())
+        createApi(rooms, unitOfWork, reads, ownWrites, stats, cache, () => notifications.counts())
             .listen(port, 'localhost', () => {
                 console.log(`Listening on http://localhost:${port}`);
             });

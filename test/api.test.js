@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 
 import { createApi, Stats, CountingReservationStore } from '../src/api.js';
-import { READ_FROM_HEADER, ReadFrom } from '../src/api-reads.js';
+import { READ_FROM_HEADER, ReadFrom, ReadYourWrites } from '../src/api-reads.js';
 import { Confirmation } from '../src/notifications/index.js';
 import { EmailNotificationSender } from '../src/notifications/internal/email.js';
 import { QueuedNotificationSender } from '../src/notifications/internal/queued.js';
@@ -59,7 +59,8 @@ class InMemoryKeyValueStore {
 // P12: replicaIsBehind gives the app a replica that never receives a write - a replica whose replay
 // is paused, as Step 3 pauses the real one. Otherwise the replica is the primary's own store: a
 // replica that is never behind, which is what every test before P12 assumes.
-async function startApp(t, slowStepMs = 0, { replicaIsBehind = false } = {}) {
+// now is the clock the read-your-writes window is measured on.
+async function startApp(t, slowStepMs = 0, { replicaIsBehind = false, now = Date.now } = {}) {
     const stats = new Stats();
     const cache = new AvailabilityCache(new InMemoryKeyValueStore());
 
@@ -88,6 +89,7 @@ async function startApp(t, slowStepMs = 0, { replicaIsBehind = false } = {}) {
             answer: await work(wanted === ReadFrom.Primary ? service : replica),
             from: wanted
         }),
+        new ReadYourWrites(now, 5),
         stats,
         cache
     ).listen(0, 'localhost');
@@ -457,4 +459,35 @@ test('a guest sees her own booking while the replica is behind', async t => {
 
     assert.equal(page.status, 200, 'in Step 3 this is 404: the replica does not have it yet');
     assert.equal(answeredBy(page), 'primary');
+});
+
+// A clock the test moves by hand, for the read-your-writes window.
+class TestClock {
+    ms = Date.UTC(2026, 10, 12, 9, 0, 0);
+
+    now = () => this.ms;
+}
+
+test('someone who has not written reads the replica', async t => {
+    const send = await startApp(t, 0, { replicaIsBehind: true });
+
+    await send('POST', '/reservations', maya);
+
+    // No cookie: Omar, or Maya on her laptop. The replica answers, and it is truthfully behind.
+    const page = await send('GET', '/reservations/R101');
+
+    assert.equal(page.status, 404);
+    assert.equal(answeredBy(page), 'replica');
+});
+
+test('her reads go back to the replica when the window ends', async t => {
+    const clock = new TestClock();
+    const send = await startApp(t, 0, { replicaIsBehind: true, now: clock.now });
+    const booked = await send('POST', '/reservations', maya);
+
+    clock.ms += 4900;
+    assert.equal(answeredBy(await read(send, '/reservations/R101', booked)), 'primary');
+
+    clock.ms += 200; // 5.1 s after the booking: the window has ended
+    assert.equal(answeredBy(await read(send, '/reservations/R101', booked)), 'replica');
 });

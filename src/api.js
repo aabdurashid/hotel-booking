@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import express from 'express';
-import { READ_FROM_HEADER, ReadFrom } from './api-reads.js';
+import { READ_FROM_HEADER } from './api-reads.js';
 import { DateRange, Guest } from './reservations/index.js';
 
 const fields = ['guestName', 'guestEmail', 'room', 'checkIn', 'checkOut'];
@@ -114,7 +114,8 @@ function answered(response, { answer, from }) {
 
 // notificationCounts is optional: when the app is wired with a queue it answers the queue's four counters.
 // reads(wanted, work) runs one read on the database asked for and answers { answer, from }.
-export function createApi(rooms, unitOfWork, reads, stats, cache, notificationCounts = null) {
+// ownWrites decides, for each read, whether this client has just written (and so must read the primary).
+export function createApi(rooms, unitOfWork, reads, ownWrites, stats, cache, notificationCounts = null) {
     const app = express();
 
     app.use(express.json());
@@ -183,8 +184,10 @@ export function createApi(rooms, unitOfWork, reads, stats, cache, notificationCo
         } else {
             stats.cacheMisses++;
 
-            // P12: a cache miss is a read that may be a moment old, so it goes to the replica.
-            const read = await reads(ReadFrom.Replica, service => service.findFreeRooms(stay));
+            // P12: a cache miss is a read that may be a moment old, so it goes to the replica -
+            // unless this client has just written. Then it goes to the primary, and its answer goes
+            // into Redis like any other.
+            const read = await reads(ownWrites.choose(request), service => service.findFreeRooms(stay));
 
             free = read.answer;
             response.set(READ_FROM_HEADER, read.from);
@@ -284,16 +287,18 @@ export function createApi(rooms, unitOfWork, reads, stats, cache, notificationCo
 
         if (answer.status === 201) {
             await cache.invalidate(); // after the unit of work: the booking is saved in PostgreSQL
+            ownWrites.remember(response); // P12: her next reads go to the primary for a while
         }
 
         sendAnswer(response, answer);
     });
 
-    // P12: one reservation - the guest's booking page. It reads the replica.
+    // P12: one reservation - the guest's booking page. It reads the replica, except for a guest who
+    // has just written: she reads the primary, which certainly has her booking.
     app.get('/reservations/:id', async (request, response) => {
         const { id } = request.params;
 
-        answered(response, await reads(ReadFrom.Replica, async service => {
+        answered(response, await reads(ownWrites.choose(request), async service => {
             const found = await service.findReservation(id);
 
             if (!found) return problemAnswer(404, 'NotFound', `There is no reservation ${id}.`);
@@ -323,6 +328,7 @@ export function createApi(rooms, unitOfWork, reads, stats, cache, notificationCo
         }
 
         await cache.invalidate();
+        ownWrites.remember(response); // a cancel is a write too
 
         response.status(204).end();
     });
