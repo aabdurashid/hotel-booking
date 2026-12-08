@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { createApi, Stats, CountingReservationStore } from '../src/api.js';
 import { EmailNotificationSender } from '../src/notifications/internal/email.js';
-import { BookingService } from '../src/reservations/index.js';
+import { BookingService, DateRange, Guest, OverlapRejected, Reservation } from '../src/reservations/index.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
 import { AvailabilityCache } from '../src/api-cache.js';
@@ -51,17 +51,17 @@ class InMemoryKeyValueStore {
     }
 }
 
-async function startApp(t) {
+async function startApp(t, slowStepMs = 0) {
     const stats = new Stats();
     const cache = new AvailabilityCache(new InMemoryKeyValueStore());
 
+    const store = new InMemoryReservationStore();
+
     const service = new BookingService(
         rooms,
-        new CountingReservationStore(
-            new InMemoryReservationStore(),
-            stats
-        ),
-        new EmailNotificationSender()
+        new CountingReservationStore(store, stats),
+        new EmailNotificationSender(),
+        slowStepMs
     );
 
     const server = createApi(
@@ -75,7 +75,7 @@ async function startApp(t) {
 
     t.after(() => server.close());
 
-    return (method, path, body) => fetch(
+    const send = (method, path, body) => fetch(
         `http://localhost:${server.address().port}${path}`,
         {
             method,
@@ -86,6 +86,10 @@ async function startApp(t) {
             }
         }
     );
+
+    send.store = store;
+
+    return send;
 }
 
 test('search answers 200 with the free rooms', async t => {
@@ -189,4 +193,52 @@ test('a booking and a cancel make the next search fresh', async t => {
     );
 
     assert.equal(await (await send('GET', search)).text(), bothFree);
+});
+
+// ---------------------------------------------------------------- P09
+test('two bookings at the same moment give the room one reservation', async t => {
+    // Step 1's race, as a test. Both requests pass the pre-check; only one may be saved.
+    const send = await startApp(t, 300);
+    const sameStay = { ...omar, checkIn: '2026-11-12', checkOut: '2026-11-14' };
+
+    // Started together, awaited together: Omar's check runs while Maya is still in the gap.
+    const [first, second] = await Promise.all([
+        send('POST', '/reservations', maya),
+        send('POST', '/reservations', sameStay)
+    ]);
+
+    assert.deepEqual([first.status, second.status].sort(), [201, 409]);
+
+    const stay = new DateRange(
+        new Date('2026-11-12T00:00:00Z'),
+        new Date('2026-11-14T00:00:00Z')
+    );
+
+    assert.equal(send.store.countConfirmed(rooms[0], stay), 1);
+});
+
+test('the store refuses an overlapping save even without the pre-check', () => {
+    // The promise the exclusion constraint keeps in PostgreSQL, kept by the list store too.
+    // Nothing calls hasOverlap here: save itself must refuse.
+    const store = new InMemoryReservationStore();
+
+    const stay = new DateRange(
+        new Date('2026-11-12T00:00:00Z'),
+        new Date('2026-11-14T00:00:00Z')
+    );
+
+    store.save(new Reservation('R101', new Guest('Maya', 'maya@example.com'), rooms[0], stay));
+
+    const overlapping = new Reservation(
+        'R102',
+        new Guest('Omar', 'omar@example.com'),
+        rooms[0],
+        new DateRange(
+            new Date('2026-11-13T00:00:00Z'),
+            new Date('2026-11-15T00:00:00Z')
+        )
+    );
+
+    assert.throws(() => store.save(overlapping), OverlapRejected);
+    assert.equal(store.countConfirmed(rooms[0], stay), 1);
 });

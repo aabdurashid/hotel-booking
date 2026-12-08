@@ -1,6 +1,11 @@
 import { DateRange, Guest, Reservation } from '../domain.js';
+import { OverlapRejected } from '../booking.js';
 
 const day = date => date.toISOString().slice(0, 10);
+
+// The name of the exclusion constraint in db/init.sql. node-postgres puts it in error.constraint,
+// so the store recognises this one violation and leaves every other error alone.
+const NO_OVERLAP_CONSTRAINT = 'reservations_no_overlap';
 
 const confirmedOverlaps =
     "FROM reservations WHERE room = $1 AND status = 'Confirmed' AND check_in < $3 AND $2 < check_out";
@@ -33,19 +38,30 @@ export class PostgresReservationStore {
         return `R${rows[0].id}`;
     }
 
+    // INSERT now: a second R101 is refused here, and so is a stay that overlaps one already saved.
     async save(reservation) {
-        await this.#pool.query(
-            'INSERT INTO reservations VALUES ($1, $2, $3, $4, $5, $6, $7)',
-            [
-                reservation.id,
-                reservation.guest.name,
-                reservation.guest.email,
-                reservation.room.number,
-                day(reservation.stay.checkIn),
-                day(reservation.stay.checkOut),
-                reservation.status
-            ]
-        );
+        try {
+            await this.#pool.query(
+                'INSERT INTO reservations VALUES ($1, $2, $3, $4, $5, $6, $7)',
+                [
+                    reservation.id,
+                    reservation.guest.name,
+                    reservation.guest.email,
+                    reservation.room.number,
+                    day(reservation.stay.checkIn),
+                    day(reservation.stay.checkOut),
+                    reservation.status
+                ]
+            );
+        } catch (error) {
+            if (error.constraint === NO_OVERLAP_CONSTRAINT) {
+                throw new OverlapRejected(
+                    `${reservation.room.number} already has a confirmed reservation for these nights.`
+                );
+            }
+
+            throw error; // a duplicate id, or anything else: a real fault, not a double booking
+        }
     }
 
     async find(id) {
