@@ -82,7 +82,7 @@ function toHttp(response, result) {
         'checkOut must be after checkIn.');
 }
 
-export function createApi(rooms, unitOfWork, stats) {
+export function createApi(rooms, unitOfWork, stats, cache) {
     const app = express();
 
     app.use(express.json());
@@ -126,7 +126,29 @@ export function createApi(rooms, unitOfWork, stats) {
 
         stats.searches++;
 
-        const free = await unitOfWork(service => service.findFreeRooms(stay));
+        const key = await cache.key(checkIn, checkOut);
+        const cached = await cache.get(key);
+
+        let free;
+
+        if (cached !== null) {
+            stats.cacheHits++;
+
+            const numbers = cached === '' ? [] : cached.split(',');
+
+            free = rooms.filter(room => numbers.includes(room.number));
+        } else {
+            stats.cacheMisses++;
+
+            free = await unitOfWork(service => service.findFreeRooms(stay));
+
+            const value = free
+                .map(room => room.number)
+                .sort()
+                .join(',');
+
+            await cache.set(key, value);
+        }
 
         const rest = free
             .filter(room => room.number > after)

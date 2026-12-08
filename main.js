@@ -1,20 +1,18 @@
 import pg from 'pg';
-
 import { EmailNotificationSender } from './src/notifications/internal/email.js';
 import {
     BookingService,
     DateRange,
     Guest
 } from './src/reservations/index.js';
-
 import { InMemoryReservationStore } from './src/reservations/internal/store.js';
 import { PostgresReservationStore } from './src/reservations/internal/postgres-store.js';
-
 import { Room } from './src/rooms/index.js';
 import { InMemoryRoomCatalog } from './src/rooms/internal/catalog.js';
 import { PostgresRoomCatalog } from './src/rooms/internal/postgres-catalog.js';
-
 import { createApi, Stats, CountingReservationStore } from './src/api.js';
+import { createClient } from 'redis';
+import { AvailabilityCache, RedisKeyValueStore } from './src/api-cache.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -127,6 +125,18 @@ async function runApi() {
         user: 'hotel',
         password: 'hotel'
     });
+    const redis = await createClient({
+        socket: {
+            host: 'localhost',
+            port: Number(process.env.HOTEL_REDIS_PORT ?? 6379)
+        }
+    })
+        .on('error', error => console.error(error))
+        .connect();
+
+    const cache = new AvailabilityCache(
+        new RedisKeyValueStore(redis)
+    );
 
     try {
         const rooms = await new PostgresRoomCatalog(pool).all();
@@ -147,11 +157,15 @@ async function runApi() {
             return result;
         };
 
-        createApi(rooms, unitOfWork, stats)
+        createApi(rooms, unitOfWork, stats, cache)
             .listen(5080, 'localhost', () => {
                 console.log('Listening on http://localhost:5080');
             });
     } catch (error) {
+        if (redis.isOpen) {
+            await redis.quit();
+        }
+
         await pool.end();
         throw error;
     }

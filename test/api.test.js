@@ -7,6 +7,7 @@ import { EmailNotificationSender } from '../src/notifications/internal/email.js'
 import { BookingService } from '../src/reservations/index.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
+import { AvailabilityCache } from '../src/api-cache.js';
 
 const rooms = [new Room('R7', 'Standard'), new Room('R8', 'Deluxe')];
 
@@ -28,8 +29,27 @@ const omar = {
     checkOut: '2026-11-15'
 };
 
+class InMemoryKeyValueStore {
+    #values = new Map();
+
+    async get(key) {
+        return this.#values.get(key) ?? null;
+    }
+
+    async set(key, value) {
+        this.#values.set(key, value);
+    }
+
+    async increment(key) {
+        const value = Number(await this.get(key) ?? 0) + 1;
+        this.#values.set(key, String(value));
+        return value;
+    }
+}
+
 async function startApp(t) {
     const stats = new Stats();
+    const cache = new AvailabilityCache(new InMemoryKeyValueStore());
 
     const service = new BookingService(
         rooms,
@@ -43,7 +63,8 @@ async function startApp(t) {
     const server = createApi(
         rooms,
         work => work(service),
-        stats
+        stats,
+        cache
     ).listen(0, 'localhost');
 
     await once(server, 'listening');
