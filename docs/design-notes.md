@@ -176,3 +176,10 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 - POST reservation: Maya uchun 201, Omar uchun 409 Unavailable.
 - POST invalid dates → 400 InvalidDates.
 - DELETE reservation: birinchi urinish 204, ikkinchisi 404 NotFound.
+
+
+## After
+
+- All checks passed: 15 tests, demo, race and API.
+- Seven API requests passed with expected HTTP responses.
+- Restart check passed: PostgreSQL preserved reservation data.
