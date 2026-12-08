@@ -182,7 +182,7 @@ async function runApi() {
         // Step 4 starts a second instance with HOTEL_PORT=5081, against the same database.
         const port = Number(process.env.HOTEL_PORT ?? 5080);
 
-        createApi(rooms, unitOfWork, stats, cache)
+        createApi(rooms, unitOfWork, stats, cache, () => notifications.counts())
             .listen(port, 'localhost', () => {
                 console.log(`Listening on http://localhost:${port}`);
             });

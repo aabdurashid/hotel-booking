@@ -86,7 +86,8 @@ function toHttp(response, result) {
         'checkOut must be after checkIn.');
 }
 
-export function createApi(rooms, unitOfWork, stats, cache) {
+// notificationCounts is optional: when the app is wired with a queue it answers the queue's four counters.
+export function createApi(rooms, unitOfWork, stats, cache, notificationCounts = null) {
     const app = express();
 
     app.use(express.json());
@@ -98,7 +99,18 @@ export function createApi(rooms, unitOfWork, stats, cache) {
 
     app.get('/stats', (request, response) => {
         const { searches, databaseQueries, cacheHits, cacheMisses } = stats;
-        response.json({ searches, databaseQueries, cacheHits, cacheMisses });
+        const body = { searches, databaseQueries, cacheHits, cacheMisses };
+
+        if (notificationCounts) {
+            const counts = notificationCounts();
+
+            body.notificationsAccepted = counts.accepted;
+            body.notificationsRejected = counts.rejected;
+            body.notificationsCompleted = counts.completed;
+            body.notificationsQueued = counts.queued;
+        }
+
+        response.json(body);
     });
 
     app.get('/rooms/availability', async (request, response) => {
