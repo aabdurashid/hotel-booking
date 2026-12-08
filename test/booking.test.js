@@ -102,10 +102,10 @@ test('cancelling frees the room again', async () => {
 
     await service.reserve(maya, r7, nov(12, 14));
 
-    assert.equal(service.cancel('R101'), true);
+    assert.equal(await service.cancel('R101'), true);
 
     assert.ok(
-        service.findFreeRooms(nov(12, 14)).some(room => room.equals(r7))
+        (await service.findFreeRooms(nov(12, 14))).some(room => room.equals(r7))
     );
 });
 

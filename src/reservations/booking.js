@@ -27,10 +27,16 @@ export class BookingService {
         this.slowStepMs = slowStepMs;
     }
 
-    findFreeRooms(stay) {
-        return this.rooms.filter(
-            room => !this.store.hasOverlap(room, stay)
-        );
+    async findFreeRooms(stay) {
+        const free = [];
+
+        for (const room of this.rooms) {
+            if (!(await this.store.hasOverlap(room, stay))) {
+                free.push(room);
+            }
+        }
+
+        return free;
     }
 
     async reserve(guest, room, stay) {
@@ -38,23 +44,21 @@ export class BookingService {
             return new BookingResult('InvalidDates');
         }
 
-        if (this.store.hasOverlap(room, stay)) {
+        if (await this.store.hasOverlap(room, stay)) {
             return new BookingResult('Unavailable');
         }
 
         await wait(this.slowStepMs);
 
         const reservation = new Reservation(
-            `R${101 + this.store.count}`,
+            `R${101 + (await this.store.count)}`,
             guest,
             room,
             stay
         );
 
-        // Avval bron saqlanadi.
-        this.store.save(reservation);
+        await this.store.save(reservation);
 
-        // Keyin xabarnoma yuboriladi.
         try {
             this.notifications.sendConfirmation(
                 new Confirmation(
@@ -66,14 +70,13 @@ export class BookingService {
                 )
             );
         } catch {
-            // Xabarnoma xatosi bronni bekor qilmaydi.
             return new BookingResult('Accepted', reservation.id, true);
         }
 
         return new BookingResult('Accepted', reservation.id);
     }
 
-    cancel(reservationId) {
-        return this.store.find(reservationId)?.cancel() ?? false;
+    async cancel(reservationId) {
+        return (await this.store.find(reservationId))?.cancel() ?? false;
     }
 }
