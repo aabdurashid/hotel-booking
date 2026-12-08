@@ -111,8 +111,16 @@ async function runRace() {
     console.log(`Maya: ${mayaResult}`);
     console.log(`Omar: ${omarResult}`);
 
+    const confirmed = await store.countConfirmed(r7, stay);
+
     console.log(
-        `Confirmed reservations for R7 on 12-14 Nov: ${await store.countConfirmed(r7, stay)}`
+        `Confirmed reservations for R7 on 12-14 Nov: ${confirmed}`
+    );
+
+    console.log(
+        confirmed > 1
+            ? 'Double booking! Both requests checked before either one saved.'
+            : 'Only one guest has R7.'
     );
 }
 

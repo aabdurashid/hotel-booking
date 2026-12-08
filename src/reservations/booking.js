@@ -5,6 +5,14 @@ import { Reservation } from './domain.js';
 const wait = milliseconds =>
     new Promise(resolve => setTimeout(resolve, milliseconds));
 
+// Store save() ni rad etganda: shu xona shu kechalarga allaqachon band.
+export class OverlapRejected extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'OverlapRejected';
+    }
+}
+
 export class BookingResult {
     constructor(outcome, reservationId = null, notificationFailed = false) {
         this.outcome = outcome;
@@ -57,7 +65,17 @@ export class BookingService {
             stay
         );
 
-        await this.store.save(reservation);
+        try {
+            await this.store.save(reservation);
+        } catch (error) {
+            // Another request saved an overlapping reservation after our check and before our save.
+            // The check was honest when it ran; it had simply stopped being true.
+            if (error instanceof OverlapRejected) {
+                return new BookingResult('Unavailable');
+            }
+
+            throw error;
+        }
 
         try {
             this.notifications.sendConfirmation(

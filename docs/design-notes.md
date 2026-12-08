@@ -198,3 +198,5 @@ Booking never reads the cache.
   With cache: 0.99 ms average, 1.33 ms p95, 2 database queries.
 - The stale result was reproduced: R7 remained visible after booking.
   Version-based invalidation fixed it; the next search returned only R8.
+
+# P09 design notes

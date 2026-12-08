@@ -1,6 +1,7 @@
 export {
     BookingService,
-    BookingResult
+    BookingResult,
+    OverlapRejected
 } from './booking.js';
 
 export {

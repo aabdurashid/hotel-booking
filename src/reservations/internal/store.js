@@ -8,6 +8,7 @@
 // find(id)                    ID orqali bronni topish
 // countConfirmed(room, stay)  tasdiqlangan bronlar sonini hisoblash
 // nextReservationId()         har so'rovga takrorlanmaydigan yangi ID berish (P09)
+import { OverlapRejected } from '../booking.js';
 
 export class InMemoryReservationStore {
     #rows = [];
@@ -20,7 +21,16 @@ export class InMemoryReservationStore {
         return this.#rows.some(row => row.blocks(room, stay));
     }
 
+    // No lock, and none is needed: Node runs one request's code at a time, and there is no await
+    // between the check and the push, so no other request can run in the middle of this method.
+    // This check is the list store's version of the exclusion constraint.
     save(reservation) {
+        if (this.hasOverlap(reservation.room, reservation.stay)) {
+            throw new OverlapRejected(
+                `${reservation.room.number} already has a confirmed reservation for these nights.`
+            );
+        }
+
         this.#rows.push(reservation);
     }
 
