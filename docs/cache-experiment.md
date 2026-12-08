@@ -25,3 +25,14 @@ The cache removed 1,998 of 2,000 database queries.
    creating a new cache key.
 4. Omar asks for R7 for 13–15 Nov: 409 Unavailable.
    PostgreSQL still enforces the booking rule.
+
+
+## Hot key and the next bottleneck (Step 7)
+
+- New Year: everyone searches 31 Dec–2 Jan, so one key answers almost every search:
+  availability:v{version}:2026-12-31:2027-01-02.
+- Every booking raises the version, so in a busy sale each booking throws that copy
+  away and the next search asks PostgreSQL again.
+- Searches now cost Redis, not PostgreSQL. What is left for PostgreSQL is
+  POST /reservations: 3 questions per booking, and they must be exact.
+  That is the next bottleneck: P09.
