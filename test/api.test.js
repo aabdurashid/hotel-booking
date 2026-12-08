@@ -7,12 +7,14 @@ import { READ_FROM_HEADER, ReadFrom, ReadYourWrites } from '../src/api-reads.js'
 import { Confirmation } from '../src/notifications/index.js';
 import { EmailNotificationSender } from '../src/notifications/internal/email.js';
 import { QueuedNotificationSender } from '../src/notifications/internal/queued.js';
-import { BookingService, DateRange, Guest, OverlapRejected, Reservation } from '../src/reservations/index.js';
+import { BookingSaga, BookingService, DateRange, Guest, HotelWork, OverlapRejected, Reservation } from '../src/reservations/index.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
 import { AvailabilityCache } from '../src/api-cache.js';
 import { withBackoff } from '../src/api-retry.js';
-import { InMemoryPaymentService, STARTING_BALANCES } from '../src/payments/internal/in-memory.js';
+import { InMemoryCardCompany, STARTING_BALANCES } from '../src/payments/internal/in-memory.js';
+import { InMemorySagaLog } from '../src/reservations/internal/saga-log.js';
+import { InMemoryFrontDesk } from '../src/rooms/internal/front-desk.js';
 import { InMemoryIdempotencyStore } from '../src/reservations/internal/idempotency-store.js';
 
 const rooms = [new Room('R7', 'Standard'), new Room('R8', 'Deluxe')];
@@ -61,33 +63,40 @@ class InMemoryKeyValueStore {
 // is paused, as Step 3 pauses the real one. Otherwise the replica is the primary's own store: a
 // replica that is never behind, which is what every test before P12 assumes.
 // now is the clock the read-your-writes window is measured on.
-async function startApp(t, slowStepMs = 0, { replicaIsBehind = false, now = Date.now, payments = new InMemoryPaymentService(STARTING_BALANCES) } = {}) {
+async function startApp(t, slowStepMs = 0, { replicaIsBehind = false, now = Date.now, card = new InMemoryCardCompany(STARTING_BALANCES), afterCharge } = {}) {
     const stats = new Stats();
     const cache = new AvailabilityCache(new InMemoryKeyValueStore());
 
     const store = new InMemoryReservationStore();
     const keys = new InMemoryIdempotencyStore(); // one store for the whole test, as one table serves a whole run
 
+    const runs = new InMemorySagaLog(); // saga_runs
+    const desk = new InMemoryFrontDesk();
+
     const service = new BookingService(
         rooms,
         new CountingReservationStore(store, stats),
-        payments,
+        desk,
         new EmailNotificationSender(),
         slowStepMs
     );
+
+    // P12c: a booking is a saga - hold, charge, confirm - on the card company the test was given.
+    const saga = new BookingSaga(work => work(new HotelWork(service, keys, runs)), card, { afterCharge });
 
     const replica = replicaIsBehind
         ? new BookingService(
             rooms,
             new CountingReservationStore(new InMemoryReservationStore(), stats),
-            payments,
+            desk,
             new EmailNotificationSender()
         )
         : service;
 
     const server = createApi(
         rooms,
-        work => work(service, keys), // a list in memory has nothing to save at the end of a request
+        saga,
+        work => work(service), // a list in memory has nothing to save at the end of a request
         async (wanted, work) => ({
             answer: await work(wanted === ReadFrom.Primary ? service : replica),
             from: wanted
@@ -115,6 +124,7 @@ async function startApp(t, slowStepMs = 0, { replicaIsBehind = false, now = Date
     );
 
     send.store = store;
+    send.runs = runs;
 
     return send;
 }
@@ -448,7 +458,7 @@ test('a booking can be read back', async t => {
 
     assert.equal(
         await page.text(),
-        '{"id":"R101","room":"R7","checkIn":"2026-11-12","checkOut":"2026-11-14","status":"Confirmed"}'
+        '{"id":"R101","room":"R7","checkIn":"2026-11-12","checkOut":"2026-11-14","status":"Confirmed","specialRequest":null,"version":{}}'
     );
 
     assert.equal((await send('GET', '/reservations/R999')).status, 404);
@@ -495,27 +505,95 @@ test('her reads go back to the replica when the window ends', async t => {
     assert.equal(answeredBy(await read(send, '/reservations/R101', booked)), 'replica');
 });
 
-// P12b: a booking takes 120 EUR a night from the guest's account, or is not made.
+// P12c: a booking takes 120 EUR a night from the guest's card, or is not made.
 test('a booking takes the deposit', async t => {
-    const payments = new InMemoryPaymentService(STARTING_BALANCES);
-    const send = await startApp(t, 0, { payments });
+    const card = new InMemoryCardCompany(STARTING_BALANCES);
+    const send = await startApp(t, 0, { card });
 
     const booked = await send('POST', '/reservations', maya); // R7, 12-14 November: two nights
 
     assert.equal(booked.status, 201);
-    assert.deepEqual(payments.taken, new Map([['R101', 240]]));
-    assert.equal(payments.balances.get('maya@example.com'), 260, '500 - 240');
+    assert.deepEqual(card.charges, new Map([['c-R101', { kind: 'charge', amount: 240 }]]));
+    assert.equal(card.balances.get('maya@example.com'), 260, '500 - 240');
+    assert.equal(send.runs.find('R101').state, 'done');
 });
 
-test('a declined deposit books nothing', async t => {
-    const payments = new InMemoryPaymentService(STARTING_BALANCES);
-    const send = await startApp(t, 0, { payments });
+test('a declined deposit books nothing and lets the room go', async t => {
+    const card = new InMemoryCardCompany(STARTING_BALANCES);
+    const send = await startApp(t, 0, { card });
 
-    // Ali has 100 EUR in his account; two nights cost 240.
+    // Ali has 100 EUR on his card; two nights cost 240.
     const refused = await send('POST', '/reservations', { ...maya, guestName: 'Ali', guestEmail: 'ali@example.com' });
 
     assert.equal(refused.status, 402);
     assert.equal((await refused.json()).title, 'DepositDeclined');
-    assert.equal(send.store.count, 0, 'no booking was saved');
-    assert.equal(payments.balances.get('ali@example.com'), 100, 'and no money was taken');
+    assert.equal(send.store.find('R101').status, 'Cancelled', 'the held room was let go');
+    assert.equal(card.balances.get('ali@example.com'), 100, 'and no money was taken');
+
+    const again = await send('POST', '/reservations', maya);
+
+    assert.equal(again.status, 201, 'the room is free for the next guest');
+});
+
+// Stands in for the app dying after the card company took the money.
+class CrashForTest extends Error {}
+
+test('a repeat while the booking is unfinished is told to wait', async t => {
+    const crash = chargeRequest => {
+        throw new CrashForTest(chargeRequest);
+    };
+    const send = await startApp(t, 0, { afterCharge: crash });
+
+    // The crash ends the first request with a fault: Express answers 500 (and prints the CrashForTest).
+    assert.equal((await booking(send, 'k-7f3a', maya)).status, 500);
+
+    const repeat = await booking(send, 'k-7f3a', maya);
+
+    assert.equal(repeat.status, 409);
+    assert.equal((await repeat.json()).title, 'BookingInProgress');
+    assert.equal(repeat.headers.get('Retry-After'), '1');
+});
+
+// P12c Step 5: one counter per machine, compared on every edit.
+const editRequest = (send, text, basedOn) =>
+    send('PUT', '/reservations/R101/special-request', { specialRequest: text, basedOn });
+
+test('an edit based on the stored version is accepted and counted', async t => {
+    const send = await startApp(t);
+    await send('POST', '/reservations', maya);
+
+    const accepted = await editRequest(send, 'late checkout', {});
+
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(await accepted.json(), { id: 'R101', specialRequest: 'late checkout', version: { A: 1 } });
+});
+
+test('an edit based on an older version is refused', async t => {
+    const send = await startApp(t);
+    await send('POST', '/reservations', maya);
+    await editRequest(send, 'late checkout', {});
+
+    const stale = await editRequest(send, 'early check-in', {}); // read before the late checkout was saved
+
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).title, 'VersionStale');
+});
+
+test('two edits that never saw each other are both kept', async t => {
+    const send = await startApp(t);
+    await send('POST', '/reservations', maya);
+    await editRequest(send, 'late checkout', {}); // machine A: now { A: 1 }
+
+    const clash = await editRequest(send, 'extra bed', { B: 1 }); // the tablet, machine B, offline
+
+    assert.equal(clash.status, 409);
+    assert.equal((await clash.json()).title, 'EditClash');
+    assert.deepEqual(send.store.clashes, [{
+        reservationId: 'R101',
+        keptText: 'late checkout',
+        keptVersion: { A: 1 },
+        otherText: 'extra bed',
+        otherVersion: { B: 1 }
+    }]);
+    assert.equal((await (await send('GET', '/reservations/R101')).json()).specialRequest, 'late checkout');
 });

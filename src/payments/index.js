@@ -1,18 +1,33 @@
-// Payments: deposits and whether they were paid. This file is the module's public contract.
+// Payments: the card company the hotel takes deposits through. This file is the module's public contract.
 //
-// A payment service keeps one promise (JavaScript has no interface keyword):
+// P12c: the money is with a card company now - another company's system. It commits every charge and
+// refund at once and offers exactly two calls, each carrying a request id the hotel made. It will never
+// hold a transaction open for the hotel, so two-phase commit is off the table and the booking is a saga.
 //
-//   takeDeposit(reservationId, guestEmail, amount)   takes the deposit for one reservation from the
-//                                                    guest's account, amount in euros, and returns a
-//                                                    PaymentStatus. Declined when the guest has no
-//                                                    account or not enough money in it; nothing is
-//                                                    taken then. A service that asks a database
-//                                                    answers with a Promise; BookingService awaits it
+// A card company keeps this promise (JavaScript has no interface keyword). A request id it has seen is
+// answered from its own record and never acted on twice, so the hotel may send the same call as often as
+// it likes. Amounts are in euros. A card company that asks a database answers with a Promise; the saga
+// awaits every answer.
 //
-// P12b: a booking takes its deposit through it.
-export const PaymentStatus = Object.freeze({
-    Paid: 'Paid',
+//   charge(requestId, reservationId, guestEmail, amount)
+//       takes the amount from the guest's card and answers a ChargeStatus. Declined: nothing was taken,
+//       and this request id will always answer Declined
+//   refund(requestId, chargeRequest, reservationId, guestEmail, amount)
+//       gives back what chargeRequest took and answers a RefundStatus. A charge the card company never
+//       received is voided instead, so it can never be taken later; that answers Refunded too - nothing
+//       is owed
+
+// JavaScript has no enum keyword: a frozen object does the same job.
+export const ChargeStatus = Object.freeze({
+    Charged: 'Charged',
     Declined: 'Declined',
-    // P12b: the payments database did not answer, so nothing is known about the money.
+    // The card company did not answer: nothing is known about the money.
+    Unavailable: 'Unavailable'
+});
+
+export const RefundStatus = Object.freeze({
+    Refunded: 'Refunded',
+    // The card company said no - the card is closed - and asking again will not change that.
+    Refused: 'Refused',
     Unavailable: 'Unavailable'
 });

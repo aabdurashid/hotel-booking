@@ -1,5 +1,5 @@
 import { DateRange, Guest, Reservation } from '../domain.js';
-import { OverlapRejected } from '../booking.js';
+import { OverlapRejected, SpecialRequestState } from '../booking.js';
 
 const day = date => date.toISOString().slice(0, 10);
 
@@ -9,6 +9,10 @@ const NO_OVERLAP_CONSTRAINT = 'reservations_no_overlap';
 
 // PostgreSQL's SQLSTATE for a deadlock: one of the two transactions is told to try again.
 const DEADLOCK = '40P01';
+
+// P12c: a Pending reservation holds the room exactly as a Confirmed one does.
+const holdingOverlaps =
+    "FROM reservations WHERE room = $1 AND status IN ('Pending', 'Confirmed') AND check_in < $3 AND $2 < check_out";
 
 const confirmedOverlaps =
     "FROM reservations WHERE room = $1 AND status = 'Confirmed' AND check_in < $3 AND $2 < check_out";
@@ -29,7 +33,7 @@ export class PostgresReservationStore {
 
     async hasOverlap(room, stay) {
         return (await this.#number(
-            `SELECT count(*) ${confirmedOverlaps}`,
+            `SELECT count(*) ${holdingOverlaps}`,
             [room.number, day(stay.checkIn), day(stay.checkOut)]
         )) > 0;
     }
@@ -50,7 +54,8 @@ export class PostgresReservationStore {
 
             try {
                 await this.#db.query(
-                    'INSERT INTO reservations VALUES ($1, $2, $3, $4, $5, $6, $7)',
+                    'INSERT INTO reservations (id, guest_name, guest_email, room, check_in, check_out, status) '
+                    + 'VALUES ($1, $2, $3, $4, $5, $6, $7)',
                     [
                         reservation.id,
                         reservation.guest.name,
@@ -83,7 +88,7 @@ export class PostgresReservationStore {
     async find(id) {
         const { rows } = await this.#db.query(
             `SELECT guest_name, guest_email, room,
-             check_in::text, check_out::text, status
+             check_in::text, check_out::text, status, special_request, version
              FROM reservations WHERE id = $1`,
             [id]
         );
@@ -104,13 +109,46 @@ export class PostgresReservationStore {
             id,
             new Guest(row.guest_name, row.guest_email),
             room,
-            stay
+            stay,
+            row.status
         );
 
-        reservation.status = row.status;
+        reservation.specialRequest = row.special_request;
+        reservation.version = row.version;
         this.#loaded.set(reservation, row.status);
 
         return reservation;
+    }
+
+    async lockSpecialRequest(reservationId) {
+        // FOR UPDATE: two edits of one booking at the same moment are compared one after the other,
+        // each against what the other left - never both against the same old version.
+        const { rows } = await this.#db.query(
+            'SELECT status, special_request, version FROM reservations WHERE id = $1 FOR UPDATE',
+            [reservationId]
+        );
+
+        if (rows.length === 0) return null;
+
+        const [row] = rows;
+
+        return new SpecialRequestState(row.status, row.special_request, row.version);
+    }
+
+    async writeSpecialRequest(reservationId, requestText, version) {
+        await this.#db.query(
+            'UPDATE reservations SET special_request = $1, version = $2::jsonb WHERE id = $3',
+            [requestText, JSON.stringify(version), reservationId]
+        );
+    }
+
+    async keepClash(reservationId, kept, otherText, otherVersion) {
+        // ON CONFLICT DO NOTHING: the tablet sending the same edit twice is still one clash.
+        await this.#db.query(
+            'INSERT INTO clashes (reservation_id, kept_request, kept_version, other_request, other_version) '
+            + 'VALUES ($1, $2, $3::jsonb, $4, $5::jsonb) ON CONFLICT DO NOTHING',
+            [reservationId, kept.text, JSON.stringify(kept.version), otherText, JSON.stringify(otherVersion)]
+        );
     }
 
     countConfirmed(room, stay) {

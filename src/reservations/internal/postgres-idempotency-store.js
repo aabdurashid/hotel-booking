@@ -51,4 +51,9 @@ export class PostgresIdempotencyStore {
     async release(key) {
         await this.#db.query('DELETE FROM idempotency_keys WHERE key = $1', [key]);
     }
+
+    // P12c: the saga decided "not booked" for this reservation: free the key it was made under.
+    async releaseFor(reservationId) {
+        await this.#db.query('DELETE FROM idempotency_keys WHERE reservation_id = $1', [reservationId]);
+    }
 }

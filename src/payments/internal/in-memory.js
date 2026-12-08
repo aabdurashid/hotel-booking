@@ -1,7 +1,7 @@
-import { PaymentStatus } from '../index.js';
+import { ChargeStatus, RefundStatus } from '../index.js';
 
-// P12b: the four guests' accounts, as db/payments.sql creates them in the payments database. Euros,
-// in whole numbers: every deposit is 120 a night, so no amount here ever needs a cent.
+// The guests' cards, as db/payments.sql creates them in the card company's database. Euros, in whole
+// numbers: every deposit is 120 a night, so no amount here ever needs a cent.
 export const STARTING_BALANCES = Object.freeze({
     'maya@example.com': 500,
     'omar@example.com': 500,
@@ -9,30 +9,59 @@ export const STARTING_BALANCES = Object.freeze({
     'ali@example.com': 100
 });
 
-// The payments database in a Map, for the demo, the race and the tests.
+// The card company in a Map, for the demo, the race and the tests. Same answers as
+// PostgresCardCompany: one decision per request id, a refund of nothing voids the charge id.
 //
-// It has no transactions, like InMemoryReservationStore: a deposit taken for a booking that the store
-// then refuses stays taken here. In PostgreSQL the unit of work rolls the two back together.
-export class InMemoryPaymentService {
-    // Each service gets its own copy of the balances it is given, so one test's bookings never spend
-    // another test's money.
-    balances;
-    taken = new Map(); // reservation id -> the deposit taken for it
+// No lock, and none is needed: Node runs one request's code at a time, and there is no await inside a
+// call, so nothing else can run between reading a balance and writing the new one.
+export class InMemoryCardCompany {
+    balances; // guest email -> what her card holds
+    closed; // the guests whose card is closed
+    charges = new Map(); // request id -> { kind, amount }
+    calls = []; // every call, in order: what a test reads
 
-    constructor(balances) {
+    // Starts from a copy of balances, so STARTING_BALANCES itself never changes.
+    constructor(balances, closed = []) {
         this.balances = new Map(Object.entries(balances));
+        this.closed = new Set(closed);
     }
 
-    // No lock, and none is needed: Node runs one request's code at a time, and there is no await
-    // between reading the balance and writing the new one.
-    takeDeposit(reservationId, guestEmail, amount) {
+    charge(requestId, reservationId, guestEmail, amount) {
+        this.calls.push(`charge ${requestId}`);
+
+        const decided = this.charges.get(requestId);
+
+        if (decided !== undefined) return decided.kind === 'charge' ? ChargeStatus.Charged : ChargeStatus.Declined;
+
         const balance = this.balances.get(guestEmail);
 
-        if (balance === undefined || balance < amount) return PaymentStatus.Declined;
+        if (balance === undefined || balance < amount || this.closed.has(guestEmail)) {
+            this.charges.set(requestId, { kind: 'declined', amount: 0 });
+            return ChargeStatus.Declined;
+        }
 
         this.balances.set(guestEmail, balance - amount);
-        this.taken.set(reservationId, amount);
+        this.charges.set(requestId, { kind: 'charge', amount });
 
-        return PaymentStatus.Paid;
+        return ChargeStatus.Charged;
+    }
+
+    refund(requestId, chargeRequest, reservationId, guestEmail, amount) {
+        this.calls.push(`refund ${requestId}`);
+
+        const charged = this.charges.get(chargeRequest);
+
+        if (charged === undefined) {
+            this.charges.set(chargeRequest, { kind: 'void', amount: 0 });
+            return RefundStatus.Refunded;
+        }
+
+        if (charged.kind !== 'charge' || this.charges.has(requestId)) return RefundStatus.Refunded;
+        if (this.closed.has(guestEmail)) return RefundStatus.Refused;
+
+        this.balances.set(guestEmail, this.balances.get(guestEmail) + amount);
+        this.charges.set(requestId, { kind: 'refund', amount });
+
+        return RefundStatus.Refunded;
     }
 }

@@ -8,10 +8,11 @@
 // find(id)                    ID orqali bronni topish
 // countConfirmed(room, stay)  tasdiqlangan bronlar sonini hisoblash
 // nextReservationId()         har so'rovga takrorlanmaydigan yangi ID berish (P09)
-import { OverlapRejected } from '../booking.js';
+import { OverlapRejected, SpecialRequestState } from '../booking.js';
 
 export class InMemoryReservationStore {
     #rows = [];
+    clashes = []; // P12c Step 5: the edits kept for the front desk
 
     get count() {
         return this.#rows.length;
@@ -41,6 +42,36 @@ export class InMemoryReservationStore {
 
     find(id) {
         return this.#rows.find(row => row.id === id) ?? null;
+    }
+
+    // P12c Step 5: no lock is needed here, for the same reason save needs none.
+    lockSpecialRequest(reservationId) {
+        const found = this.find(reservationId);
+
+        return found === null ? null : new SpecialRequestState(found.status, found.specialRequest, found.version);
+    }
+
+    writeSpecialRequest(reservationId, text, version) {
+        const found = this.find(reservationId);
+
+        found.specialRequest = text;
+        found.version = version;
+    }
+
+    // The same edit sent twice is still one clash.
+    keepClash(reservationId, kept, otherText, otherVersion) {
+        const entry = {
+            reservationId,
+            keptText: kept.text,
+            keptVersion: kept.version,
+            otherText,
+            otherVersion
+        };
+        const known = this.clashes.some(clash => clash.reservationId === reservationId
+            && clash.otherText === otherText
+            && JSON.stringify(clash.otherVersion) === JSON.stringify(otherVersion));
+
+        if (!known) this.clashes.push(entry);
     }
 
     countConfirmed(room, stay) {

@@ -29,4 +29,11 @@ export class InMemoryIdempotencyStore {
     release(key) {
         this.#keys.delete(key);
     }
+
+    // P12c: the saga decided "not booked" for this reservation: free the key it was made under.
+    releaseFor(reservationId) {
+        for (const [key, stored] of this.#keys) {
+            if (stored.reservationId === reservationId) this.#keys.delete(key);
+        }
+    }
 }

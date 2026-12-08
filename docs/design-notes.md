@@ -269,3 +269,7 @@ Booking never reads the cache.
 # P12c design notes
 
 - Step 2: the confirmation is a row in the booking's own transaction (`outbox`), carried by a relay (publish first, mark second) through a Redis stream to an email service that records every note id it handled. A failed note now fails the booking (P10's notificationFailed rule is gone). 37 tests pass.
+
+- Step 3-5 (code, tests only so far): the booking is a saga (hold, charge, confirm) on a card company, with recovery at start, and the special request carries a version vector (48 tests). If the hotel could keep its own money, I would move the booking and its deposit back inside one database: the saga, its in-tray, the Pending state and the refund would all disappear, and one COMMIT would do.
+
+- Step 3-5 verified live (see saga-trace.md, clash-report.md): 48 tests pass, openapi 1.6.0.

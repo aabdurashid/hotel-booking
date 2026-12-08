@@ -4,14 +4,18 @@
 -- What each guest has. Nobody may spend money they do not have.
 CREATE TABLE accounts (
     guest_email text          PRIMARY KEY,
-    balance     numeric(10,2) NOT NULL CHECK (balance >= 0)
+    balance     numeric(10,2) NOT NULL CHECK (balance >= 0),
+    closed      boolean       NOT NULL DEFAULT false   -- P12c: a closed card takes no charge and no refund
 );
 
--- The deposits taken. One per reservation: a second one for R101 is refused.
-CREATE TABLE payments (
-    reservation_id text          PRIMARY KEY,
+-- P12c: the card company's record. Every call carries a request id, and what the card company decided for
+-- that id is written in the same transaction as the money: asked again, it answers from this table.
+CREATE TABLE charges (
+    request_id     text          PRIMARY KEY,
+    reservation_id text          NOT NULL,
     guest_email    text          NOT NULL,
-    amount         numeric(10,2) NOT NULL CHECK (amount > 0)
+    kind           text          NOT NULL CHECK (kind IN ('charge', 'declined', 'refund', 'void')),
+    amount         numeric(10,2) NOT NULL CHECK (amount >= 0)
 );
 
 INSERT INTO accounts (guest_email, balance) VALUES

@@ -3,9 +3,13 @@ import fs from 'node:fs';
 import express from 'express';
 import { READ_FROM_HEADER } from './api-reads.js';
 import { DateRange, Guest } from './reservations/index.js';
+import { Outcome } from './reservations/saga.js';
 
 const fields = ['guestName', 'guestEmail', 'room', 'checkIn', 'checkOut'];
 const bodyDetail = 'The body must be JSON with guestName, guestEmail, room, checkIn and checkOut.';
+const editDetail = 'The body must be JSON with specialRequest (text of 1 to 200 characters, or null) and basedOn (an object of whole-number counters).';
+const SPECIAL_REQUEST_LIMIT = 200;
+const MAX_COUNTER = 1_000_000;
 const dateDetail = 'checkIn and checkOut must be dates such as 2026-11-12.';
 
 
@@ -53,6 +57,22 @@ export class CountingReservationStore {
         this.#stats.databaseQueries++;
         return this.#store.countConfirmed(room, stay);
     }
+
+    // P12c Step 5: the special-request edit's three store calls.
+    lockSpecialRequest(reservationId) {
+        this.#stats.databaseQueries++;
+        return this.#store.lockSpecialRequest(reservationId);
+    }
+
+    writeSpecialRequest(reservationId, text, version) {
+        this.#stats.databaseQueries++;
+        return this.#store.writeSpecialRequest(reservationId, text, version);
+    }
+
+    keepClash(reservationId, kept, otherText, otherVersion) {
+        this.#stats.databaseQueries++;
+        return this.#store.keepClash(reservationId, kept, otherText, otherVersion);
+    }
 }
 
 
@@ -80,37 +100,105 @@ const jsonAnswer = (status, body) => ({ status, body, problem: false });
 export const problemAnswer = (status, title, detail) =>
     ({ status, body: { title, status, detail }, problem: true });
 
-function toAnswer(result) {
-    if (result.outcome === 'Accepted') {
-        return jsonAnswer(201, {
-            id: result.reservationId,
-            status: 'Confirmed',
-            notificationFailed: result.notificationFailed
-        });
+// Turns the saga's answer into an HTTP status code and a JSON body (L04).
+function toHttp(answer) {
+    if (answer.outcome === Outcome.Booked) {
+        // The confirmation is a row in the same commit as the booking (the outbox): it cannot fail apart.
+        return jsonAnswer(201, { id: answer.reservationId, status: 'Confirmed', notificationFailed: false });
     }
 
-    if (result.outcome === 'DepositDeclined') {
+    if (answer.outcome === Outcome.DepositDeclined) {
         return problemAnswer(402, 'DepositDeclined',
-            'The deposit for this stay could not be taken.');
+            'The card company declined the deposit for this stay. Nothing was taken.');
     }
 
-    if (result.outcome === 'PaymentsUnavailable') {
-        return problemAnswer(503, 'NotBooked',
-            'The payments database did not answer, so nothing was booked.');
+    if (answer.outcome === Outcome.RoomWithdrawn) {
+        return problemAnswer(409, 'RoomWithdrawn',
+            'The room went out of service before the booking could be confirmed. '
+            + 'Any deposit taken is being refunded.');
     }
 
-    if (result.outcome === 'Unavailable') {
+    if (answer.outcome === Outcome.DepositUnconfirmed) {
+        return problemAnswer(503, 'DepositUnconfirmed',
+            'The card company did not answer, so nothing was booked. '
+            + 'Any deposit it took will be refunded.');
+    }
+
+    if (answer.inProgress) {
+        return {
+            ...problemAnswer(409, 'BookingInProgress',
+                'This booking is still being made. Send the same request again in a moment.'),
+            headers: { 'Retry-After': '1' }
+        };
+    }
+
+    if (answer.keyReused) {
+        return problemAnswer(422, 'IdempotencyKeyReused', 'This key was used for a different request.');
+    }
+
+    if (answer.refused === 'Unavailable') {
         return problemAnswer(409, 'Unavailable',
-            'The room is booked for at least one night of this stay.');
+            'The room is booked, or out of service, for at least one night of this stay.');
     }
 
     return problemAnswer(400, 'InvalidDates', 'checkOut must be after checkIn.');
 }
 
 function sendAnswer(response, answer) {
+    if (answer.headers) response.set(answer.headers);
+
     return answer.problem
         ? problem(response, answer.status, answer.body.title, answer.body.detail)
         : response.status(answer.status).json(answer.body);
+}
+
+// P12c Step 5: what happened to one special-request edit.
+function editToHttp(edit, reservationId) {
+    if (edit.outcome === 'Applied') {
+        return jsonAnswer(200, { id: reservationId, specialRequest: edit.text, version: edit.version });
+    }
+
+    if (edit.outcome === 'Stale') {
+        return problemAnswer(409, 'VersionStale',
+            "Your copy is older than the reservation's: read it again, then make your change.");
+    }
+
+    if (edit.outcome === 'Clash') {
+        return problemAnswer(409, 'EditClash',
+            "This change and the reservation's were made without seeing each other. "
+            + 'Both are kept; the front desk will decide.');
+    }
+
+    if (edit.outcome === 'Ahead') {
+        return problemAnswer(400, 'InvalidRequest',
+            'basedOn counts changes on machine A that machine A never made.');
+    }
+
+    return problemAnswer(404, 'NotFound', `There is no confirmed reservation ${reservationId}.`);
+}
+
+// The special request and the version it was based on, or null if the body is not that. A special
+// request is counted in characters, as PostgreSQL's char_length counts them - not in the UTF-16 units
+// a JavaScript string's length counts.
+function parseEdit(body) {
+    if (typeof body !== 'object' || body === null
+        || !Object.hasOwn(body, 'specialRequest') || !Object.hasOwn(body, 'basedOn')) {
+        return null;
+    }
+
+    const { specialRequest: text, basedOn } = body;
+
+    // null is the only way to say "nothing": an empty text is refused, not stored as a second "nothing".
+    if (text !== null && (typeof text !== 'string' || text === '' || [...text].length > SPECIAL_REQUEST_LIMIT)) {
+        return null;
+    }
+
+    if (typeof basedOn !== 'object' || basedOn === null || Array.isArray(basedOn)
+        || !Object.values(basedOn).every(count => Number.isInteger(count) && count >= 0 && count <= MAX_COUNTER)) {
+        return null;
+    }
+
+    return { text, basedOn };
 }
 
 // A date as the booking page shows it: 2026-11-12.
@@ -125,7 +213,7 @@ function answered(response, { answer, from }) {
 // notificationCounts is optional: when the app is wired with a queue it answers the queue's four counters.
 // reads(wanted, work) runs one read on the database asked for and answers { answer, from }.
 // ownWrites decides, for each read, whether this client has just written (and so must read the primary).
-export function createApi(rooms, unitOfWork, reads, ownWrites, stats, cache, notificationCounts = null) {
+export function createApi(rooms, saga, unitOfWork, reads, ownWrites, stats, cache, notificationCounts = null) {
     const app = express();
 
     app.use(express.json());
@@ -263,37 +351,12 @@ export function createApi(rooms, unitOfWork, reads, ownWrites, stats, cache, not
         const key = request.get('Idempotency-Key');
         const hash = requestHash(body.guestName, body.guestEmail, body.room, body.checkIn, body.checkOut);
 
-        const answer = await unitOfWork(async (service, keys) => {
-            if (key === undefined) return toAnswer(await service.reserve(guest, room, stay));
-
-            // 1. Claim the key. The database decides who was first.
-            const claim = await keys.claim(key, hash);
-
-            if (!claim.claimed) {
-                // 2. Seen before. Is it the same request, or the same key on a different one? A
-                // client that reuses a key has a bug: tell it plainly rather than guessing.
-                if (claim.storedHash !== hash) {
-                    return problemAnswer(422, 'IdempotencyKeyReused',
-                        'This key was used for a different request.');
-                }
-
-                // Same request: this is a retry. Do not book; answer with the reservation the
-                // first attempt made. The work is not repeated, the answer is.
-                return jsonAnswer(201, {
-                    id: claim.storedReservationId,
-                    status: 'Confirmed',
-                    notificationFailed: false
-                });
-            }
-
-            // 3. A new key: do the booking exactly as P10 does.
-            const booking = await service.reserve(guest, room, stay);
-
-            if (booking.outcome === 'Accepted') await keys.complete(key, booking.reservationId);
-            else await keys.release(key); // refused: let a later attempt try again
-
-            return toAnswer(booking);
-        });
+        // P12c: the booking is a saga - hold, charge, confirm - and the saga claims the key itself, in
+        // the same transaction as the hold (src/reservations/saga.js).
+        const answer = toHttp(await saga.book(guest, room, stay, {
+            key: key ?? null,
+            requestHash: hash
+        }));
 
         if (answer.status === 201) {
             await cache.invalidate(); // after the unit of work: the booking is saved in PostgreSQL
@@ -318,9 +381,28 @@ export function createApi(rooms, unitOfWork, reads, ownWrites, stats, cache, not
                 room: found.room.number,
                 checkIn: day(found.stay.checkIn),
                 checkOut: day(found.stay.checkOut),
-                status: found.status
+                status: found.status,
+                specialRequest: found.specialRequest,
+                version: found.version
             });
         }));
+    });
+
+    // P12c Step 5: the guest's special request, with the version it was based on.
+    app.put('/reservations/:id/special-request', async (request, response) => {
+        const { id } = request.params;
+        const edit = parseEdit(request.body);
+
+        if (edit === null) return problem(response, 400, 'InvalidRequest', editDetail);
+
+        const answer = await unitOfWork(async service =>
+            editToHttp(await service.editSpecialRequest(id, edit.text, edit.basedOn), id)
+        );
+
+        // P12: her next read must show her new version, not the replica's old one.
+        if (answer.status === 200) ownWrites.remember(response);
+
+        sendAnswer(response, answer);
     });
 
     app.delete('/reservations/:id', async (request, response) => {
@@ -341,6 +423,14 @@ export function createApi(rooms, unitOfWork, reads, ownWrites, stats, cache, not
         ownWrites.remember(response); // a cancel is a write too
 
         response.status(204).end();
+    });
+
+    // A body that is not JSON at all never reaches an endpoint, so the detail is chosen here, by path.
+    app.use((error, request, response, next) => {
+        if (error.type !== 'entity.parse.failed') return next(error);
+
+        return problem(response, 400, 'InvalidRequest',
+            request.path.endsWith('/special-request') ? editDetail : bodyDetail);
     });
 
     return app;
