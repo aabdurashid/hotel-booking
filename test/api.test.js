@@ -77,14 +77,15 @@ async function startApp(t, slowStepMs = 0) {
 
     t.after(() => server.close());
 
-    const send = (method, path, body) => fetch(
+    const send = (method, path, body, headers = {}) => fetch(
         `http://localhost:${server.address().port}${path}`,
         {
             method,
             body: body && JSON.stringify(body),
             headers: {
                 'Content-Type': 'application/json',
-                Connection: 'close'
+                Connection: 'close',
+                ...headers
             }
         }
     );
@@ -310,4 +311,22 @@ test('a drained shutdown finishes everything it accepted', async () => {
     assert.equal(counts.completed, 10);
     assert.equal(counts.queued, 0);
     assert.equal(slow.sent, 10);
+});
+
+// ---------------------------------------------------------------- P11: safe retries
+
+// A POST carrying an Idempotency-Key header, as a retry would send it.
+const booking = (send, key, body) =>
+    send('POST', '/reservations', body, { 'Idempotency-Key': key });
+
+test('the same key twice makes one booking and returns the same id', async t => {
+    const send = await startApp(t);
+
+    const first = await booking(send, 'k-7f3a', maya);
+    const retry = await booking(send, 'k-7f3a', maya);
+
+    assert.equal(first.status, 201);
+    assert.equal(retry.status, 201);
+    assert.equal(await retry.text(), await first.text());
+    assert.equal(send.store.count, 1, 'the retry did not book again');
 });

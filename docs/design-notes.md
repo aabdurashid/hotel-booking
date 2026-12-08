@@ -227,3 +227,8 @@ Booking never reads the cache.
 - With a one-second sender a booking answers in 43 ms; burst of 30: all accepted, 11 confirmations queued and 19 refused and counted, accepted = completed after the worker caught up.
 - Four notification counters on GET /stats (openapi 1.2.0); the queue is drained on SIGINT/SIGTERM.
 - Measurements in `docs/queue-trace.md`; the decision is in `docs/adr-004-notification-concurrency.md`.
+
+
+# P11 design notes
+
+- Step 1 test: the same Idempotency-Key is sent twice with the same booking; it asserts both answers are 201 with identical bodies and exactly one reservation. Today the retry gets 409 Unavailable, because P09's rule sees R7 already taken by Maya's own first attempt.
