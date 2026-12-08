@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { EmailNotificationSender } from './src/notifications/internal/email.js';
+import { QueuedNotificationSender } from './src/notifications/internal/queued.js';
 import {
     BookingService,
     DateRange,
@@ -149,8 +150,15 @@ async function runApi() {
     try {
         const rooms = await new PostgresRoomCatalog(pool).all();
         // P10: HOTEL_EMAIL_SECONDS makes the sender as slow as a real mail server.
+        // The queue is what keeps that out of the request.
         const email = new EmailNotificationSender(
             Number(process.env.HOTEL_EMAIL_SECONDS ?? 0)
+        );
+
+        const notifications = new QueuedNotificationSender(
+            email,
+            Number(process.env.HOTEL_QUEUE_CAPACITY ?? 10),
+            Number(process.env.HOTEL_WORKERS ?? 1)
         );
         const stats = new Stats();
 
@@ -163,7 +171,7 @@ async function runApi() {
             const countedStore = new CountingReservationStore(store, stats);
 
             const result = await work(
-                new BookingService(rooms, countedStore, email, slowStepMs)
+                new BookingService(rooms, countedStore, notifications, slowStepMs)
             );
 
             await store.saveChanges();
