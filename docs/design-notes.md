@@ -236,3 +236,11 @@ Booking never reads the cache.
 - Step 4: a duplicate-key error (SQLSTATE 23505) on `idempotency_keys` no longer means a failure: it means "this request has been seen before". The store rolls back to its savepoint, reads the reservation id stored under the key, and the endpoint answers 201 with it instead of booking again.
 
 - Step 5: the hash of the request is stored with the key. A repeat with the same key and the same hash is a retry (answer the stored booking); the same key with a different hash is a client bug, answered 422 IdempotencyKeyReused rather than guessed at.
+
+- Step 6: `src/api-retry.js` retries with exponential backoff (100 ms doubling to a 3200 ms cap), full jitter (a random wait between 0 and the ceiling) and a deadline measured on a monotonic clock, so attempts count as well as waits. It rethrows the last failure at the deadline. Retry only what may succeed next time (timeout, connection failure, 503), never a 400 or 422.
+
+## After
+
+- 26 tests pass (22 + 4: same key twice, reused key 422, two different keys, retry helper deadline).
+- A retry with the same Idempotency-Key gets the first booking back (201, same id) and books nothing; a reused key gets 422; no header behaves as in P10.
+- Decision in `docs/adr-005-idempotent-booking.md`; openapi is 1.3.0.

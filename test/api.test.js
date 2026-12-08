@@ -10,6 +10,7 @@ import { BookingService, DateRange, Guest, OverlapRejected, Reservation } from '
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
 import { Room } from '../src/rooms/index.js';
 import { AvailabilityCache } from '../src/api-cache.js';
+import { withBackoff } from '../src/api-retry.js';
 import { InMemoryIdempotencyStore } from '../src/reservations/internal/idempotency-store.js';
 
 const rooms = [new Room('R7', 'Standard'), new Room('R8', 'Deluxe')];
@@ -360,4 +361,48 @@ test('two different keys make two bookings', async t => {
     assert.equal(second.status, 201);
     assert.notEqual(await first.text(), await second.text());
     assert.equal(send.store.count, 2, 'ordinary bookings still work');
+});
+
+test('the retry helper stops at its deadline', async () => {
+    let attempts = 0;
+    let slept = 0;
+    let clock = 0;
+
+    // The clock is fake too: sleeping moves it on.
+    const fakeTime = {
+        wait: ceiling => ceiling,
+        sleep: milliseconds => { slept += milliseconds; clock += milliseconds; },
+        now: () => clock
+    };
+
+    // Always fails, so only the deadline can end this. The waits are fixed at the ceiling and the
+    // sleeping is counted rather than done, so the test is fast and its result is exact. The
+    // attempts here take no time.
+    await assert.rejects(
+        withBackoff(() => {
+            attempts += 1;
+            throw new Error('the server never answered');
+        }, 1000, fakeTime),
+        { message: 'the server never answered' }
+    );
+
+    assert.equal(attempts, 4, 'waits of 100, 200, 400 fit in 1000 ms; the 800 after the fourth does not');
+    assert.equal(slept, 700, '100 + 200 + 400, and then it stopped');
+
+    // Now each attempt takes 300 ms to fail: the deadline must count the attempts as well as the waits.
+    attempts = 0;
+    slept = 0;
+    clock = 0;
+
+    await assert.rejects(
+        withBackoff(() => {
+            attempts += 1;
+            clock += 300;
+            throw new Error('the server never answered');
+        }, 1000, fakeTime),
+        { message: 'the server never answered' }
+    );
+
+    assert.equal(attempts, 3, 'ends at 300, 700, 1200; at 1200 the 400 ms wait would pass 1000 ms');
+    assert.equal(slept, 300, '100 + 200, and then it stopped');
 });
