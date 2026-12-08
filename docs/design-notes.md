@@ -200,3 +200,10 @@ Booking never reads the cache.
   Version-based invalidation fixed it; the next search returned only R8.
 
 # P09 design notes
+
+
+## After
+
+- 19 tests pass (17 old + 2 concurrency tests); `node main.js --race` prints "Only one guest has R7."
+- Race tool, two instances: one 201, one 409, one confirmed reservation. A direct INSERT in psql is refused by `reservations_no_overlap`.
+- Four repairs compared in `docs/interleaving.md`; the decision is in `docs/adr-003-booking-concurrency.md`.
