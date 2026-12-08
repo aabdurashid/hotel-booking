@@ -148,7 +148,10 @@ async function runApi() {
 
     try {
         const rooms = await new PostgresRoomCatalog(pool).all();
-        const email = new EmailNotificationSender();
+        // P10: HOTEL_EMAIL_SECONDS makes the sender as slow as a real mail server.
+        const email = new EmailNotificationSender(
+            Number(process.env.HOTEL_EMAIL_SECONDS ?? 0)
+        );
         const stats = new Stats();
 
         // Step 1 widens the gap between the check and the save, so the race happens on every run.

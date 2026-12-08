@@ -78,7 +78,7 @@ export class BookingService {
         }
 
         try {
-            this.notifications.sendConfirmation(
+            await this.notifications.sendConfirmation(
                 new Confirmation(
                     reservation.id,
                     guest.email,
