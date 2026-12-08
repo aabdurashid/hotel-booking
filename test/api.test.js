@@ -29,6 +29,10 @@ const omar = {
     checkOut: '2026-11-15'
 };
 
+const bothFree = '{"checkIn":"2026-11-12","checkOut":"2026-11-14","rooms":[{"number":"R7","type":"Standard"},{"number":"R8","type":"Deluxe"}],"next":null}';
+
+const onlyR8 = '{"checkIn":"2026-11-12","checkOut":"2026-11-14","rooms":[{"number":"R8","type":"Deluxe"}],"next":null}';
+
 class InMemoryKeyValueStore {
     #values = new Map();
 
@@ -152,4 +156,37 @@ test('cancel answers 204, then 404', async t => {
     assert.equal(second.status, 404);
 
     assert.equal((await second.json()).title, 'NotFound');
+});
+
+test('the second search is answered by the cache', async t => {
+    const send = await startApp(t);
+
+    const first = await (await send('GET', search)).text();
+
+    assert.equal(await (await send('GET', search)).text(), first);
+
+    assert.equal(
+        await (await send('GET', '/stats')).text(),
+        '{"searches":2,"databaseQueries":2,"cacheHits":1,"cacheMisses":1}'
+    );
+});
+
+test('a booking and a cancel make the next search fresh', async t => {
+    const send = await startApp(t);
+
+    assert.equal(await (await send('GET', search)).text(), bothFree);
+
+    assert.equal(
+        (await send('POST', '/reservations', maya)).status,
+        201
+    );
+
+    assert.equal(await (await send('GET', search)).text(), onlyR8);
+
+    assert.equal(
+        (await send('DELETE', '/reservations/R101')).status,
+        204
+    );
+
+    assert.equal(await (await send('GET', search)).text(), bothFree);
 });

@@ -15,3 +15,13 @@ The cache removed 1,998 of 2,000 database queries.
 3. Search again within 30 s: R7 and R8. STALE: R7 is booked.
 4. Omar asks for R7 for 13–15 Nov: 409 Unavailable. Booking reads PostgreSQL,
    not the cache, so the booking rule still holds.
+
+
+## After invalidation (Step 6)
+
+1. Search 12–14 Nov: R7 and R8 (cache miss).
+2. Maya books R7 for 12–14 Nov: 201 R101.
+3. Search again: only R8 is returned. The availability version increments,
+   creating a new cache key.
+4. Omar asks for R7 for 13–15 Nov: 409 Unavailable.
+   PostgreSQL still enforces the booking rule.

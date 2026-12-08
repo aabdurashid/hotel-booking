@@ -203,6 +203,10 @@ export function createApi(rooms, unitOfWork, stats, cache) {
             )
         );
 
+        if (result.outcome === 'Accepted') {
+            await cache.invalidate();
+        }
+
         toHttp(response, result);
     });
 
@@ -219,6 +223,8 @@ export function createApi(rooms, unitOfWork, stats, cache) {
                 `There is no confirmed reservation ${request.params.id}.`
             );
         }
+
+        await cache.invalidate();
 
         response.status(204).end();
     });
