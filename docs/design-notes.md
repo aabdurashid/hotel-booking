@@ -190,3 +190,11 @@ Refactoring — dastur qanday ishlashini o‘zgartirmasdan, uning ichki kod tuzi
 
 ## Cache rule
 Booking never reads the cache.
+
+## After
+
+- All 17 tests pass; demo and race checks completed.
+- No-cache: 1.44 ms average, 2.26 ms p95, 2,000 database queries.
+  With cache: 0.99 ms average, 1.33 ms p95, 2 database queries.
+- The stale result was reproduced: R7 remained visible after booking.
+  Version-based invalidation fixed it; the next search returned only R8.
