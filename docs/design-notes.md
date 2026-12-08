@@ -220,3 +220,10 @@ Booking never reads the cache.
 - **Software transactional memory:** not chosen, because there is no shared state to compose; the queue is the only shared thing and it is already safe.
 - **Kept: a bounded in-memory queue with one worker and counted rejections:** it is the simplest thing that has a limit, and for one fire-and-forget stage that is the right size of design.
 - **What it still cannot do:** survive the process dying, because a killed process loses the queue and nothing records what was lost (P17, the transactional outbox).
+
+## After
+
+- 22 tests pass (19 + 3 queue tests).
+- With a one-second sender a booking answers in 43 ms; burst of 30: all accepted, 11 confirmations queued and 19 refused and counted, accepted = completed after the worker caught up.
+- Four notification counters on GET /stats (openapi 1.2.0); the queue is drained on SIGINT/SIGTERM.
+- Measurements in `docs/queue-trace.md`; the decision is in `docs/adr-004-notification-concurrency.md`.
