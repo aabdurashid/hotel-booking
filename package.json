@@ -6,5 +6,9 @@
   "scripts": {
     "test": "node --test",
     "start": "node main.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
   }
 }

@@ -3,6 +3,7 @@ import { BookingService, DateRange, Guest } from './src/reservations/index.js';
 import { InMemoryReservationStore } from './src/reservations/internal/store.js';
 import { Room } from './src/rooms/index.js';
 import { InMemoryRoomCatalog } from './src/rooms/internal/catalog.js';
+import { createApi } from './src/api.js';
 
 const r7 = new Room('R7', 'Standard');
 const r8 = new Room('R8', 'Deluxe');
@@ -81,8 +82,25 @@ async function runRace() {
     );
 }
 
+async function runApi() {
+    const rooms = catalog.all();
+
+    const service = new BookingService(
+        rooms,
+        new InMemoryReservationStore(),
+        new EmailNotificationSender()
+    );
+
+    createApi(rooms, work => work(service))
+        .listen(5080, 'localhost', () => {
+            console.log('Listening on http://localhost:5080');
+        });
+}
+
 if (process.argv.includes('--race')) {
     runRace();
-} else {
+} else if (process.argv.includes('--demo')) {
     runDemo();
+} else {
+    runApi();
 }
