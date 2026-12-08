@@ -260,3 +260,7 @@ Booking never reads the cache.
 - Step 3: a booking takes 120 EUR a night in the payments database (402 DepositDeclined if the account cannot pay), then the app commits both databases with a two-phase commit: PREPARE on both, the decision written in `decisions`, COMMIT PREPARED on both (`src/api-commit.js`, `main.js`). A payments database that does not answer gives 503 NotBooked in about 12 ms when stopped, and nothing is booked. A cancel or a retry answered from its key commits the hotel database alone. 34 tests pass; openapi is 1.5.0.
 
 - Step 4: two-phase commit took about 7-8 ms against about 4 ms one after the other (3.3-3.9 ms more) on this laptop; see `docs/two-phase-cost.md`.
+
+- Step 5: the app killed between the phases left booking-R212 and payment-R212 prepared with the decision commit written; a guest who wanted a shared night waited on a lock no process holds (blocked by {0}) until both were finished with COMMIT PREPARED by hand. Trace in `docs/two-databases.md`.
+
+- After: a booking takes its deposit and commits on both databases or on neither; 402 for a declined deposit, 503 for a stopped payments database; nothing left prepared; 34 tests pass; openapi 1.5.0. Decision in `docs/adr-007-two-phase-commit.md`.

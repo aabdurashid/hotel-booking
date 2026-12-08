@@ -27,3 +27,38 @@ The same booking, R902, with `PREPARE TRANSACTION` instead of `COMMIT`.
 
 The promises outlived the sessions that made them. Whoever comes back - you, or a restarted
 coordinator - can finish the job, because each side is still holding its half.
+
+## The app dies between the phases (Step 5)
+
+The app was started with `HOTEL_CRASH_BETWEEN_PHASES=1`. Maya booked R7 for 12-14 November (R212).
+Phase one ran, the decision `R212 commit` was written, and the app stopped before either database
+was told. Maya's curl got no answer (`000`, connection ended): she did not know if she had a room.
+
+| What was left | Hotel database | Payments database |
+|---------------|----------------|-------------------|
+| Promise | `booking-R212` in `pg_prepared_xacts` | `payment-R212` in `pg_prepared_xacts` |
+| Decision | `decisions`: R212 commit | - |
+| Visible | nothing: R212 not in `reservations` | Maya still 500.00 (240 neither taken nor free) |
+
+**Who waited, and on what.** The app was started again normally and Omar booked R7 for 13-15 November.
+The 13th is one of Maya's nights, so his INSERT waited. `pg_stat_activity` showed it with
+`wait_event_type = Lock`, `wait_event = transactionid` and `pg_blocking_pids = {0}`: blocked by no
+process at all, only by a promise. There is no timeout on that wait; it ends when somebody finishes
+the promise.
+
+**The locks nobody holds.** `pg_locks WHERE pid IS NULL`: on the hotel database six (reservations,
+its indexes including `reservations_no_overlap`, `reservation_ids`, and a transactionid); on the
+payments database four (accounts, accounts_pkey, payments, a transactionid). A promise holds them
+with no session behind it.
+
+**How it was finished.** Read the decisions table: R212 says `commit`, so both are committed, never
+the other way round (an abort row, or no row, would mean `ROLLBACK PREPARED` on both):
+
+```
+COMMIT PREPARED 'booking-R212';   -- hotel
+COMMIT PREPARED 'payment-R212';   -- payments
+```
+
+Half a second after the hotel database was told, Omar's request answered 409 Unavailable. R7 is
+Maya's, she has 260.00 (the 240 was taken), Omar still has 500.00, and `pg_prepared_xacts` is empty
+on both.

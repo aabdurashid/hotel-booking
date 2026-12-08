@@ -173,10 +173,11 @@ async function runApi() {
     // before either database is told to finish. Without it, nothing happens there.
     const coordinator = new TwoPhaseCommit(
         new PostgresDecisionLog(hotelCommits),
-        () => {
-            if (process.env.HOTEL_CRASH_BETWEEN_PHASES) {
-                console.log('Crashing between the phases (HOTEL_CRASH_BETWEEN_PHASES).');
-                process.kill(process.pid, 'SIGKILL');
+        transaction => {
+            if (process.env.HOTEL_CRASH_BETWEEN_PHASES === '1') {
+                console.log(`HOTEL_CRASH_BETWEEN_PHASES: booking-${transaction} and payment-${transaction} are prepared `
+                    + 'and the decision is written; stopping before either database is told.');
+                process.exit(1); // stops at once, as a crash does: nothing unwinds, nothing more is sent
             }
         }
     );
