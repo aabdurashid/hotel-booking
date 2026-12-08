@@ -35,7 +35,25 @@ async function unitOfWork(work) {
 }
 
 async function runApi() {
-    const rooms = await catalog.all();
+    const pool = new pg.Pool({
+        host: '127.0.0.1',
+        port: Number(process.env.HOTEL_DB_PORT ?? 5433),
+        database: 'hotel',
+        user: 'hotel',
+        password: 'hotel'
+    });
+
+    const rooms = await new PostgresRoomCatalog(pool).all();
+    const email = new EmailNotificationSender();
+
+    const unitOfWork = async work => {
+        const store = new PostgresReservationStore(pool, rooms);
+        const result = await work(
+            new BookingService(rooms, store, email)
+        );
+        await store.saveChanges();
+        return result;
+    };
 
     createApi(rooms, unitOfWork)
         .listen(5080, 'localhost', () => {
