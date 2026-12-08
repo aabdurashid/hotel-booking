@@ -6,6 +6,7 @@ import test from 'node:test';
 import { SmsNotificationSender } from '../src/notifications/internal/sms.js';
 import { Room } from '../src/rooms/index.js';
 import { InMemoryReservationStore } from '../src/reservations/internal/store.js';
+import { InMemoryPaymentService, STARTING_BALANCES } from '../src/payments/internal/in-memory.js';
 import { BookingService } from '../src/reservations/index.js';
 import { DateRange, Guest } from '../src/reservations/index.js';
 
@@ -46,7 +47,7 @@ function newService(failingSender = false) {
     const sender = new FakeNotificationSender(failingSender);
 
     return {
-        service: new BookingService([r7, r8], store, sender),
+        service: new BookingService([r7, r8], store, new InMemoryPaymentService(STARTING_BALANCES), sender),
         store,
         sender
     };
@@ -134,6 +135,7 @@ test('SMS confirmations need no change to BookingService', async () => {
     const service = new BookingService(
         [r7, r8],
         new InMemoryReservationStore(),
+        new InMemoryPaymentService(STARTING_BALANCES),
         sms
     );
 

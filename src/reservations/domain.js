@@ -9,6 +9,11 @@ export class DateRange {
         return this.checkOut > this.checkIn;
     }
 
+    // P12b: how many nights the stay has; the deposit is charged per night.
+    nights() {
+        return Math.round((this.checkOut - this.checkIn) / 86_400_000);
+    }
+
     overlaps(other) {
         return this.checkIn < other.checkOut &&
             other.checkIn < this.checkOut;

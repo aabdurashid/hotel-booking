@@ -12,7 +12,10 @@ import { PostgresReservationStore } from './src/reservations/internal/postgres-s
 import { Room } from './src/rooms/index.js';
 import { InMemoryRoomCatalog } from './src/rooms/internal/catalog.js';
 import { PostgresRoomCatalog } from './src/rooms/internal/postgres-catalog.js';
-import { createApi, Stats, CountingReservationStore } from './src/api.js';
+import { createApi, Stats, CountingReservationStore, problemAnswer } from './src/api.js';
+import { InMemoryPaymentService, STARTING_BALANCES } from './src/payments/internal/in-memory.js';
+import { PostgresPaymentService } from './src/payments/internal/postgres.js';
+import { Outcome, PostgresDecisionLog, PostgresParticipant, TwoPhaseCommit } from './src/api-commit.js';
 import { createClient } from 'redis';
 import { AvailabilityCache, RedisKeyValueStore } from './src/api-cache.js';
 import { ReadFrom, ReadYourWrites } from './src/api-reads.js';
@@ -47,6 +50,7 @@ async function runDemo() {
     const service = new BookingService(
         catalog.all(),
         store,
+        new InMemoryPaymentService(STARTING_BALANCES),
         email
     );
 
@@ -90,6 +94,7 @@ async function runRace() {
     const service = new BookingService(
         catalog.all(),
         store,
+        new InMemoryPaymentService(STARTING_BALANCES),
         new EmailNotificationSender(),
         500
     );
@@ -129,13 +134,52 @@ async function runRace() {
 
 // POSTGRESQL API
 async function runApi() {
-    const pool = new pg.Pool({
+    const hotelDatabase = {
         host: '127.0.0.1',
         port: Number(process.env.HOTEL_DB_PORT ?? 5433),
         database: 'hotel',
         user: 'hotel',
         password: 'hotel'
-    });
+    };
+    const pool = new pg.Pool(hotelDatabase);
+
+    // P12b: the payments database, a second PostgreSQL that commits on its own. A stopped one must
+    // answer at once, so a booking is refused in two seconds rather than hanging. node-postgres's
+    // pool cannot test a connection before handing it out, so none is handed out twice: each
+    // booking closes its own when the request ends (PostgresPaymentService), and a payments
+    // database that was stopped and started again is simply connected to afresh.
+    const paymentsDatabase = {
+        host: '127.0.0.1',
+        port: Number(process.env.HOTEL_PAYMENTS_PORT ?? 5435),
+        database: 'payments',
+        user: 'hotel',
+        password: 'hotel',
+        connectionTimeoutMillis: 2000
+    };
+    const payments = new pg.Pool(paymentsDatabase);
+
+    // P12b: the coordinator's own small pools, one per database. COMMIT PREPARED and the decision
+    // never wait for a connection a request is holding, and nothing connects until it is needed.
+    // maxUses: 1 closes each connection after its one statement, for the same reason as above.
+    const hotelCommits = new pg.Pool({ ...hotelDatabase, max: 2, maxUses: 1 });
+    const paymentsCommits = new pg.Pool({ ...paymentsDatabase, max: 2, maxUses: 1 });
+
+    // A connection that its database closes while the pool is closing it is reported as an 'error'
+    // on the pool, and with nobody listening Node.js would end the program. Nothing more to do:
+    // the connection was finished with, and the next request opens a new one.
+    for (const database of [payments, hotelCommits, paymentsCommits]) database.on('error', () => {});
+
+    // HOTEL_CRASH_BETWEEN_PHASES (Step 5) stops the process after the decision is written and
+    // before either database is told to finish. Without it, nothing happens there.
+    const coordinator = new TwoPhaseCommit(
+        new PostgresDecisionLog(hotelCommits),
+        () => {
+            if (process.env.HOTEL_CRASH_BETWEEN_PHASES) {
+                console.log('Crashing between the phases (HOTEL_CRASH_BETWEEN_PHASES).');
+                process.kill(process.pid, 'SIGKILL');
+            }
+        }
+    );
     const redis = await createClient({
         socket: {
             host: 'localhost',
@@ -202,7 +246,7 @@ async function runApi() {
         // restarting, refusing connections - the read is asked again on the primary, which always
         // has the answer, and Hotel-Read-From says so.
         const readOn = (database, work) => work(
-            new BookingService(rooms, new CountingReservationStore(new PostgresReservationStore(database, rooms), stats), notifications)
+            new BookingService(rooms, new CountingReservationStore(new PostgresReservationStore(database, rooms), stats), null, notifications)
         );
 
         const reads = async (wanted, work) => {
@@ -221,10 +265,15 @@ async function runApi() {
 
         // One request: a fresh store, counted for GET /stats; save what changed at the end. P11 wraps
         // it in one transaction on one pooled client, shared by the reservations and the
-        // idempotency keys, and commits unless the answer is a refusal (not 2xx) - so a refused
-        // booking leaves no key behind, and a crash midway leaves neither the key nor the booking.
+        // idempotency keys, and commits only when the answer is 2xx - so a refused booking leaves
+        // no key behind, and a crash midway leaves neither the key nor the booking.
+        // P12b adds a second transaction, in the payments database, begun only when a deposit is
+        // taken - so a cancel or a read never needs the payments database. deposits.end() closes
+        // its connection whatever happened, and PostgreSQL rolls back what it held that was
+        // neither committed nor prepared.
         const unitOfWork = async work => {
             const client = await pool.connect();
+            const deposits = new PostgresPaymentService(payments);
             let broken = false;
 
             try {
@@ -234,7 +283,7 @@ async function runApi() {
                 const keys = new PostgresIdempotencyStore(client);
 
                 const answer = await work(
-                    new BookingService(rooms, new CountingReservationStore(store, stats), notifications, slowStepMs),
+                    new BookingService(rooms, new CountingReservationStore(store, stats), deposits, notifications, slowStepMs),
                     keys
                 );
 
@@ -244,16 +293,43 @@ async function runApi() {
                 // not a refusal.
                 const refused = typeof answer?.status === 'number' && (answer.status < 200 || answer.status >= 300);
 
-                await client.query(refused ? 'ROLLBACK' : 'COMMIT');
+                if (refused) {
+                    await client.query('ROLLBACK'); // and the payments transaction, if any, when deposits ends below
+                    return answer;
+                }
 
+                if (deposits.takenFor === null) {
+                    // A cancel, or a retry answered from its key: only the hotel database changed.
+                    await client.query('COMMIT');
+                    return answer;
+                }
+
+                // P12b: two databases changed. They commit together, or neither does.
+                const outcome = await coordinator.commit(deposits.takenFor, [
+                    new PostgresParticipant('booking', client, hotelCommits),
+                    new PostgresParticipant('payment', deposits.transaction, paymentsCommits)
+                ]);
+
+                if (outcome === Outcome.Aborted) {
+                    broken = true; // a PREPARE that failed leaves this connection in a failed transaction
+                    return problemAnswer(503, 'NotBooked',
+                        'The two databases could not both promise to commit, so nothing was booked.');
+                }
+
+                // Committed, by COMMIT PREPARED on the coordinator's own connections. PREPARE
+                // TRANSACTION ended both of this request's transactions, so nothing more is sent
+                // on either connection.
                 return answer;
             } catch (error) {
                 // Undo whatever this request wrote. If even that fails, the connection itself is
                 // broken, and release(true) tells the pool to close it rather than reuse it.
+                // P12b: after a PREPARE TRANSACTION there is nothing left here to undo: ROLLBACK
+                // only warns, and the promise stays for the coordinator - or a person - to finish.
                 await client.query('ROLLBACK').catch(() => { broken = true; });
                 throw error;
             } finally {
                 client.release(broken);
+                deposits.end();
             }
         };
 

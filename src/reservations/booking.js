@@ -1,5 +1,10 @@
 import { Confirmation } from '../notifications/index.js';
+import { PaymentStatus } from '../payments/index.js';
 import { Reservation } from './domain.js';
+
+// P12b: what a booking takes from the guest's account, per night, in euros. The deposit is not given
+// back when a guest cancels: that is the hotel's rule (docs/adr-007-two-phase-commit.md).
+const DEPOSIT_PER_NIGHT = 120;
 
 // Boshqa so'rovlar ishlashi uchun qisqa kutish.
 const wait = milliseconds =>
@@ -28,9 +33,10 @@ export class BookingResult {
 }
 
 export class BookingService {
-    constructor(rooms, store, notifications, slowStepMs = 0) {
+    constructor(rooms, store, payments, notifications, slowStepMs = 0) {
         this.rooms = rooms;
         this.store = store;
+        this.payments = payments;
         this.notifications = notifications;
         this.slowStepMs = slowStepMs;
     }
@@ -64,6 +70,18 @@ export class BookingService {
             room,
             stay
         );
+
+        // P12b: the deposit comes before the save, so a guest who cannot pay leaves nothing behind -
+        // in a list in memory as well as in PostgreSQL. In PostgreSQL the two writes are in two
+        // databases, and the unit of work in main.js commits them both or neither.
+        const paid = await this.payments.takeDeposit(
+            reservation.id,
+            guest.email,
+            DEPOSIT_PER_NIGHT * stay.nights()
+        );
+
+        if (paid === PaymentStatus.Declined) return new BookingResult('DepositDeclined');
+        if (paid === PaymentStatus.Unavailable) return new BookingResult('PaymentsUnavailable');
 
         try {
             await this.store.save(reservation);

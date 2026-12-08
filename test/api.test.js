@@ -12,6 +12,7 @@ import { InMemoryReservationStore } from '../src/reservations/internal/store.js'
 import { Room } from '../src/rooms/index.js';
 import { AvailabilityCache } from '../src/api-cache.js';
 import { withBackoff } from '../src/api-retry.js';
+import { InMemoryPaymentService, STARTING_BALANCES } from '../src/payments/internal/in-memory.js';
 import { InMemoryIdempotencyStore } from '../src/reservations/internal/idempotency-store.js';
 
 const rooms = [new Room('R7', 'Standard'), new Room('R8', 'Deluxe')];
@@ -60,7 +61,7 @@ class InMemoryKeyValueStore {
 // is paused, as Step 3 pauses the real one. Otherwise the replica is the primary's own store: a
 // replica that is never behind, which is what every test before P12 assumes.
 // now is the clock the read-your-writes window is measured on.
-async function startApp(t, slowStepMs = 0, { replicaIsBehind = false, now = Date.now } = {}) {
+async function startApp(t, slowStepMs = 0, { replicaIsBehind = false, now = Date.now, payments = new InMemoryPaymentService(STARTING_BALANCES) } = {}) {
     const stats = new Stats();
     const cache = new AvailabilityCache(new InMemoryKeyValueStore());
 
@@ -70,6 +71,7 @@ async function startApp(t, slowStepMs = 0, { replicaIsBehind = false, now = Date
     const service = new BookingService(
         rooms,
         new CountingReservationStore(store, stats),
+        payments,
         new EmailNotificationSender(),
         slowStepMs
     );
@@ -78,6 +80,7 @@ async function startApp(t, slowStepMs = 0, { replicaIsBehind = false, now = Date
         ? new BookingService(
             rooms,
             new CountingReservationStore(new InMemoryReservationStore(), stats),
+            payments,
             new EmailNotificationSender()
         )
         : service;
@@ -490,4 +493,29 @@ test('her reads go back to the replica when the window ends', async t => {
 
     clock.ms += 200; // 5.1 s after the booking: the window has ended
     assert.equal(answeredBy(await read(send, '/reservations/R101', booked)), 'replica');
+});
+
+// P12b: a booking takes 120 EUR a night from the guest's account, or is not made.
+test('a booking takes the deposit', async t => {
+    const payments = new InMemoryPaymentService(STARTING_BALANCES);
+    const send = await startApp(t, 0, { payments });
+
+    const booked = await send('POST', '/reservations', maya); // R7, 12-14 November: two nights
+
+    assert.equal(booked.status, 201);
+    assert.deepEqual(payments.taken, new Map([['R101', 240]]));
+    assert.equal(payments.balances.get('maya@example.com'), 260, '500 - 240');
+});
+
+test('a declined deposit books nothing', async t => {
+    const payments = new InMemoryPaymentService(STARTING_BALANCES);
+    const send = await startApp(t, 0, { payments });
+
+    // Ali has 100 EUR in his account; two nights cost 240.
+    const refused = await send('POST', '/reservations', { ...maya, guestName: 'Ali', guestEmail: 'ali@example.com' });
+
+    assert.equal(refused.status, 402);
+    assert.equal((await refused.json()).title, 'DepositDeclined');
+    assert.equal(send.store.count, 0, 'no booking was saved');
+    assert.equal(payments.balances.get('ali@example.com'), 100, 'and no money was taken');
 });

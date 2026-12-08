@@ -77,7 +77,7 @@ const requestHash = (...parts) =>
 // An answer is decided inside the unit of work, so it can commit on 2xx and roll back otherwise.
 const jsonAnswer = (status, body) => ({ status, body, problem: false });
 
-const problemAnswer = (status, title, detail) =>
+export const problemAnswer = (status, title, detail) =>
     ({ status, body: { title, status, detail }, problem: true });
 
 function toAnswer(result) {
@@ -87,6 +87,16 @@ function toAnswer(result) {
             status: 'Confirmed',
             notificationFailed: result.notificationFailed
         });
+    }
+
+    if (result.outcome === 'DepositDeclined') {
+        return problemAnswer(402, 'DepositDeclined',
+            'The deposit for this stay could not be taken.');
+    }
+
+    if (result.outcome === 'PaymentsUnavailable') {
+        return problemAnswer(503, 'NotBooked',
+            'The payments database did not answer, so nothing was booked.');
     }
 
     if (result.outcome === 'Unavailable') {
