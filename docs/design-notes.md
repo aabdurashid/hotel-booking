@@ -264,3 +264,6 @@ Booking never reads the cache.
 - Step 5: the app killed between the phases left booking-R212 and payment-R212 prepared with the decision commit written; a guest who wanted a shared night waited on a lock no process holds (blocked by {0}) until both were finished with COMMIT PREPARED by hand. Trace in `docs/two-databases.md`.
 
 - After: a booking takes its deposit and commits on both databases or on neither; 402 for a declined deposit, 503 for a stopped payments database; nothing left prepared; 34 tests pass; openapi 1.5.0. Decision in `docs/adr-007-two-phase-commit.md`.
+
+
+# P12c design notes
